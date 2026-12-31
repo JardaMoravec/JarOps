@@ -435,14 +435,16 @@ jarops updates install
 
 **Mění:** lokál
 
-Stáhne data API do lokální složky. Posílá jen GET s API tokenem. Server nemění. Součástí je i audit příkazů z VPS.
+Stáhne data API do lokální složky. Posílá jen GET s API tokenem. Server nemění. Součástí je i audit příkazů z VPS. Bez `--only` stáhne všechny části.
 
 - `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
 - `--url URL` — přepíše `host.logsUrl`
 - `--out DIR` — výstupní složka, výchozí `.server-state`
+- `--only PART` — stáhne jen vybrané části; parametr lze opakovat nebo zadat seznam čárkou. Části: `firewall`, `nginx`, `containers`, `host`, `updates`, `commands`, `apply`
 
 ```bash
 jarops logs pull
+jarops logs pull --only firewall
 ```
 
 ### `jarops syncthing disable-stun`
@@ -724,7 +726,9 @@ Z datového repozitáře:
 jarops logs pull
 ```
 
-Vznikne:
+`jarops logs pull --only firewall` stáhne jen pravidla firewallu a incidenty.
+
+Úplné stažení vytvoří:
 
 - `raw.json` — kompletní surový dump pro AI analýzu
 - `overview.md` — úvodní stránka pro člověka

@@ -20,33 +20,90 @@ HUMAN_FILES = (
     "updates.md",
     "commands.md",
 )
+LOG_PARTS = (
+    "firewall",
+    "nginx",
+    "containers",
+    "host",
+    "updates",
+    "commands",
+    "apply",
+)
+PART_FILES = {
+    "firewall": ("incidents.md", "firewall.md"),
+    "nginx": ("nginx.md",),
+    "containers": ("containers.md",),
+    "host": ("host.md",),
+    "updates": ("updates.md",),
+    "commands": ("commands.md",),
+    "apply": (),
+}
 
 
-def pull_logs(base_url: str, out_dir: Path, timeout: int = 60, data_dir: Path | None = None) -> dict:
+def resolve_log_parts(only: list[str] | None = None) -> list[str]:
+    if not only:
+        return list(LOG_PARTS)
+    names: list[str] = []
+    for item in only:
+        for raw in str(item).split(","):
+            part = raw.strip().lower()
+            if not part:
+                continue
+            if part not in LOG_PARTS:
+                raise RuntimeError(
+                    "unknown logs part: "
+                    + part
+                    + ". Use: "
+                    + ", ".join(LOG_PARTS)
+                )
+            if part not in names:
+                names.append(part)
+    if not names:
+        raise RuntimeError("logs pull --only needs at least one part")
+    return names
+
+
+def pull_logs(
+    base_url: str,
+    out_dir: Path,
+    timeout: int = 60,
+    data_dir: Path | None = None,
+    only: list[str] | None = None,
+) -> dict:
     token = load_client_token(data_dir)
     if not token:
         raise RuntimeError(
             "API token missing. Set JAROPS_API_TOKEN or write .jarops/api.token"
         )
+    parts = resolve_log_parts(only)
     base = base_url.rstrip("/")
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = {
         "pulled": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "url": base,
-        "summary": _get_json(base + "/api/summary", timeout, token),
-        "incidents": _get_all_incidents(base, timeout, token),
-        "nginxLogs": _get_json(base + "/api/nginx-logs", timeout, token),
-        "applyStatus": _get_json(base + "/api/apply-status", timeout, token),
-        "containers": _get_json(base + "/api/containers", timeout, token),
-        "host": _get_json(base + "/api/host", timeout, token),
-        "updates": _get_json(base + "/api/updates?refresh=0", timeout, token),
-        "commands": _get_json(base + "/api/commands", timeout, token),
+        "parts": parts,
     }
+    if "firewall" in parts or "host" in parts:
+        raw["summary"] = _get_json(base + "/api/summary", timeout, token)
+    if "firewall" in parts:
+        raw["incidents"] = _get_all_incidents(base, timeout, token)
+    if "nginx" in parts:
+        raw["nginxLogs"] = _get_json(base + "/api/nginx-logs", timeout, token)
+    if "apply" in parts:
+        raw["applyStatus"] = _get_json(base + "/api/apply-status", timeout, token)
+    if "containers" in parts:
+        raw["containers"] = _get_json(base + "/api/containers", timeout, token)
+    if "host" in parts:
+        raw["host"] = _get_json(base + "/api/host", timeout, token)
+    if "updates" in parts:
+        raw["updates"] = _get_json(base + "/api/updates?refresh=0", timeout, token)
+    if "commands" in parts:
+        raw["commands"] = _get_json(base + "/api/commands", timeout, token)
     (out_dir / "raw.json").write_text(
         json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    reports = _render_human(raw)
+    reports = _render_human(raw, parts)
     for name, text in reports.items():
         (out_dir / name).write_text(text, encoding="utf-8")
     fetched = {"raw.json": True, **{name: True for name in reports}}
@@ -86,21 +143,27 @@ def _get_json(url: str, timeout: int, token: str):
         raise RuntimeError(f"{url} failed: {exc.reason}") from exc
 
 
-def _render_human(raw: dict) -> dict[str, str]:
-    return {
-        "overview.md": _overview(raw),
-        "incidents.md": _incidents(raw),
-        "firewall.md": _firewall(raw),
-        "containers.md": _containers(raw),
-        "host.md": _host(raw),
-        "nginx.md": _nginx(raw),
-        "updates.md": _updates(raw),
-        "commands.md": _commands(raw),
-        "report.md": _overview(raw),
+def _render_human(raw: dict, parts: list[str]) -> dict[str, str]:
+    reports = {
+        "overview.md": _overview(raw, parts),
+        "report.md": _overview(raw, parts),
     }
+    renderers = {
+        "incidents.md": _incidents,
+        "firewall.md": _firewall,
+        "containers.md": _containers,
+        "host.md": _host,
+        "nginx.md": _nginx,
+        "updates.md": _updates,
+        "commands.md": _commands,
+    }
+    for part in parts:
+        for name in PART_FILES[part]:
+            reports[name] = renderers[name](raw)
+    return reports
 
 
-def _overview(raw: dict) -> str:
+def _overview(raw: dict, parts: list[str]) -> str:
     summary = raw.get("summary") or {}
     host = raw.get("host") or {}
     containers = (raw.get("containers") or {}).get("items") or []
@@ -115,29 +178,39 @@ def _overview(raw: dict) -> str:
         "",
         f"- Pulled: {raw.get('pulled') or '-'}",
         f"- Source: {raw.get('url') or '-'}",
-        f"- Host: {host.get('hostname') or '-'}",
-        f"- Apply ok: {apply_status.get('ok')}",
-        f"- Incidents: {len(incidents)}",
-        f"- Drops by chain: input {by_kind.get('in', 0)}, forward {by_kind.get('fwd', 0)}, output {by_kind.get('out', 0)}, geo {by_kind.get('geo', 0)}",
-        f"- Containers: {running} running / {len(containers)} total",
-        f"- Nginx log lines: {len((raw.get('nginxLogs') or {}).get('lines') or [])}",
-        f"- Package updates: {(raw.get('updates') or {}).get('count', '-')}",
-        f"- Command log entries: {(raw.get('commands') or {}).get('count', '-')}",
-        "",
-        "## Reports",
-        "",
-        "- [Incidents](incidents.md)",
-        "- [Firewall](firewall.md)",
-        "- [Containers](containers.md)",
-        "- [Host](host.md)",
-        "- [Nginx](nginx.md)",
-        "- [Updates](updates.md)",
-        "- [Commands](commands.md)",
-        "",
-        "## Recent incidents",
-        "",
+        f"- Parts: {', '.join(parts)}",
     ]
-    lines.extend(_incident_table(incidents[:20]))
+    if "host" in parts:
+        lines.append(f"- Host: {host.get('hostname') or '-'}")
+    if "apply" in parts:
+        lines.append(f"- Apply ok: {apply_status.get('ok')}")
+    if "firewall" in parts:
+        lines.append(f"- Incidents: {len(incidents)}")
+        lines.append(
+            f"- Drops by chain: input {by_kind.get('in', 0)}, forward {by_kind.get('fwd', 0)}, output {by_kind.get('out', 0)}, geo {by_kind.get('geo', 0)}"
+        )
+    if "containers" in parts:
+        lines.append(f"- Containers: {running} running / {len(containers)} total")
+    if "nginx" in parts:
+        lines.append(f"- Nginx log lines: {len((raw.get('nginxLogs') or {}).get('lines') or [])}")
+    if "updates" in parts:
+        lines.append(f"- Package updates: {(raw.get('updates') or {}).get('count', '-')}")
+    if "commands" in parts:
+        lines.append(f"- Command log entries: {(raw.get('commands') or {}).get('count', '-')}")
+    lines.extend(["", "## Reports", ""])
+    links = {
+        "firewall": (("- [Incidents](incidents.md)", "- [Firewall](firewall.md)")),
+        "containers": (("- [Containers](containers.md)",)),
+        "host": (("- [Host](host.md)",)),
+        "nginx": (("- [Nginx](nginx.md)",)),
+        "updates": (("- [Updates](updates.md)",)),
+        "commands": (("- [Commands](commands.md)",)),
+    }
+    for part in parts:
+        lines.extend(links.get(part) or ())
+    if "firewall" in parts:
+        lines.extend(["", "## Recent incidents", ""])
+        lines.extend(_incident_table(incidents[:20]))
     lines.append("")
     return "\n".join(lines)
 

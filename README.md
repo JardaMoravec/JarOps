@@ -436,14 +436,16 @@ jarops updates install
 
 **Changes:** local
 
-Download API data to a local folder. Sends only GET requests with the API token. The server is not changed. Includes the VPS command audit log.
+Download API data to a local folder. Sends only GET requests with the API token. The server is not changed. Includes the VPS command audit log. Without `--only` it downloads every part.
 
 - `--data DIR` — data repository with `host.logsUrl`; default `JAROPS_DATA` or current folder
 - `--url URL` — override `host.logsUrl`
 - `--out DIR` — output folder, default `.server-state`
+- `--only PART` — download only selected parts; repeat or use a comma list. Parts: `firewall`, `nginx`, `containers`, `host`, `updates`, `commands`, `apply`
 
 ```bash
 jarops logs pull
+jarops logs pull --only firewall
 ```
 
 ### `jarops syncthing disable-stun`
@@ -725,7 +727,9 @@ From the data repository:
 jarops logs pull
 ```
 
-This creates:
+`jarops logs pull --only firewall` downloads only firewall rules and incidents.
+
+A full pull creates:
 
 - `raw.json` — complete raw dump for AI analysis
 - `overview.md` — human start page

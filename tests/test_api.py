@@ -180,6 +180,24 @@ class ApiHostTest(unittest.TestCase):
             self.assertIn("[Containers](containers.md)", overview)
             self.assertIn("| Time | Kind |", (out / "incidents.md").read_text(encoding="utf-8"))
 
+    def test_logs_pull_only_firewall(self):
+        os.environ["JAROPS_API_TOKEN"] = "test-token"
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            fetched = pull_logs(self.base, out, data_dir=out, only=["firewall"])
+            self.assertIn("firewall.md", fetched)
+            self.assertIn("incidents.md", fetched)
+            self.assertNotIn("nginx.md", fetched)
+            self.assertTrue((out / "firewall.md").is_file())
+            self.assertTrue((out / "incidents.md").is_file())
+            self.assertFalse((out / "nginx.md").exists())
+            raw = json.loads((out / "raw.json").read_text(encoding="utf-8"))
+            self.assertEqual(raw["parts"], ["firewall"])
+            self.assertIn("summary", raw)
+            self.assertIn("incidents", raw)
+            self.assertNotIn("nginxLogs", raw)
+            self.assertNotIn("containers", raw)
+
 
 if __name__ == "__main__":
     unittest.main()

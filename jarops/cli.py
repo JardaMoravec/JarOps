@@ -101,6 +101,12 @@ def main(argv: list[str] | None = None) -> int:
     _add_data_arg(pull, extra="with host.logsUrl")
     pull.add_argument("--url", default="", help="Override host.logsUrl")
     pull.add_argument("--out", default=".server-state", help="Output folder for raw.json and markdown reports")
+    pull.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        help="Download only selected parts: firewall, nginx, containers, host, updates, commands, apply",
+    )
 
     args = parser.parse_args(argv)
     try:
@@ -127,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "updates" and args.updates_command == "install":
             return _updates_install(resolve_data_dir(args.data), args.url)
         if args.command == "logs" and args.logs_command == "pull":
-            return _logs(resolve_data_dir(args.data), args.url, Path(args.out))
+            return _logs(resolve_data_dir(args.data), args.url, Path(args.out), args.only)
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -278,10 +284,10 @@ def _updates_install(data_dir: Path, url: str) -> int:
     return 0
 
 
-def _logs(data_dir: Path, url: str, out_dir: Path) -> int:
+def _logs(data_dir: Path, url: str, out_dir: Path, only: list[str]) -> int:
     if not url:
         url = str(load_host(data_dir)["host"]["logsUrl"])
-    fetched = pull_logs(url, out_dir, data_dir=data_dir.resolve())
+    fetched = pull_logs(url, out_dir, data_dir=data_dir.resolve(), only=only)
     print(f"saved {', '.join(fetched)} to {out_dir}")
     return 0
 

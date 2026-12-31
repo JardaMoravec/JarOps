@@ -1,0 +1,326 @@
+"""Download server logs to a local folder for IDE and AI review."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from jarops.api import load_client_token
+
+HUMAN_FILES = (
+    "overview.md",
+    "incidents.md",
+    "firewall.md",
+    "containers.md",
+    "host.md",
+    "nginx.md",
+)
+
+
+def pull_logs(base_url: str, out_dir: Path, timeout: int = 60, data_dir: Path | None = None) -> dict:
+    token = load_client_token(data_dir)
+    if not token:
+        raise RuntimeError(
+            "API token missing. Set JAROPS_API_TOKEN or write .jarops/api.token"
+        )
+    base = base_url.rstrip("/")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    raw = {
+        "pulled": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "url": base,
+        "summary": _get_json(base + "/api/summary", timeout, token),
+        "incidents": _get_all_incidents(base, timeout, token),
+        "nginxLogs": _get_json(base + "/api/nginx-logs", timeout, token),
+        "applyStatus": _get_json(base + "/api/apply-status", timeout, token),
+        "containers": _get_json(base + "/api/containers", timeout, token),
+        "host": _get_json(base + "/api/host", timeout, token),
+    }
+    (out_dir / "raw.json").write_text(
+        json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    reports = _render_human(raw)
+    for name, text in reports.items():
+        (out_dir / name).write_text(text, encoding="utf-8")
+    fetched = {"raw.json": True, **{name: True for name in reports}}
+    return fetched
+
+
+def _get_all_incidents(base: str, timeout: int, token: str) -> dict:
+    first = _get_json(base + "/api/incidents?page=1", timeout, token)
+    items = list(first.get("items") or [])
+    pages = int(first.get("pages") or 1)
+    for page in range(2, pages + 1):
+        payload = _get_json(f"{base}/api/incidents?page={page}", timeout, token)
+        items.extend(payload.get("items") or [])
+    result = dict(first)
+    result["items"] = items
+    result["shown"] = len(items)
+    result["page"] = 1
+    return result
+
+
+def _get_json(url: str, timeout: int, token: str):
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "jarops",
+            "Authorization": f"Bearer {token}",
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise RuntimeError(f"{url} returned HTTP {exc.code}") from exc
+    except URLError as exc:
+        raise RuntimeError(f"{url} failed: {exc.reason}") from exc
+
+
+def _render_human(raw: dict) -> dict[str, str]:
+    return {
+        "overview.md": _overview(raw),
+        "incidents.md": _incidents(raw),
+        "firewall.md": _firewall(raw),
+        "containers.md": _containers(raw),
+        "host.md": _host(raw),
+        "nginx.md": _nginx(raw),
+        "report.md": _overview(raw),
+    }
+
+
+def _overview(raw: dict) -> str:
+    summary = raw.get("summary") or {}
+    host = raw.get("host") or {}
+    containers = (raw.get("containers") or {}).get("items") or []
+    incidents = (raw.get("incidents") or {}).get("items") or []
+    apply_status = raw.get("applyStatus") or {}
+    by_kind = summary.get("by_kind") or {}
+    running = sum(1 for item in containers if item.get("state") == "running")
+    lines = [
+        "# Server overview",
+        "",
+        "Human-readable reports from `jarops logs pull`. The raw dump for AI is `raw.json`.",
+        "",
+        f"- Pulled: {raw.get('pulled') or '-'}",
+        f"- Source: {raw.get('url') or '-'}",
+        f"- Host: {host.get('hostname') or '-'}",
+        f"- Apply ok: {apply_status.get('ok')}",
+        f"- Incidents: {len(incidents)}",
+        f"- Drops by chain: input {by_kind.get('in', 0)}, forward {by_kind.get('fwd', 0)}, output {by_kind.get('out', 0)}, geo {by_kind.get('geo', 0)}",
+        f"- Containers: {running} running / {len(containers)} total",
+        f"- Nginx log lines: {len((raw.get('nginxLogs') or {}).get('lines') or [])}",
+        "",
+        "## Reports",
+        "",
+        "- [Incidents](incidents.md)",
+        "- [Firewall](firewall.md)",
+        "- [Containers](containers.md)",
+        "- [Host](host.md)",
+        "- [Nginx](nginx.md)",
+        "",
+        "## Recent incidents",
+        "",
+    ]
+    lines.extend(_incident_table(incidents[:20]))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _incidents(raw: dict) -> str:
+    payload = raw.get("incidents") or {}
+    items = payload.get("items") or []
+    lines = [
+        "# Incidents",
+        "",
+        f"- Total: {payload.get('total', len(items))}",
+        f"- Shown: {len(items)}",
+        f"- Oldest: {payload.get('incident_oldest') or (items[-1].get('time') if items else '-')}",
+        f"- Newest: {payload.get('incident_newest') or (items[0].get('time') if items else '-')}",
+        "",
+    ]
+    lines.extend(_incident_table(items))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _incident_table(items: list[dict]) -> list[str]:
+    if not items:
+        return ["No incidents."]
+    rows = []
+    for item in items:
+        rows.append(
+            [
+                item.get("time", ""),
+                item.get("kind", ""),
+                item.get("src", ""),
+                item.get("dst", ""),
+                item.get("proto", ""),
+                item.get("dport", ""),
+                item.get("owner") or "",
+            ]
+        )
+    return _table(["Time", "Kind", "Source", "Destination", "Proto", "Port", "Owner"], rows)
+
+
+def _firewall(raw: dict) -> str:
+    summary = raw.get("summary") or {}
+    rules = summary.get("rules") or {}
+    lines = [
+        "# Firewall",
+        "",
+        f"- Source: {summary.get('source') or '-'}",
+        f"- Geo networks: {summary.get('geo_networks', 0)}",
+        f"- Drop packets: {summary.get('drop_packets', 0)}",
+        "",
+    ]
+    if not rules:
+        lines.append("No firewall rules.")
+        lines.append("")
+        return "\n".join(lines)
+    for chain in ("input", "forward", "output"):
+        data = rules.get(chain) or {}
+        lines.extend(
+            [
+                f"## {chain}",
+                "",
+                f"Policy: {data.get('policy') or '-'}",
+                "",
+            ]
+        )
+        rows = [
+            [rule.get("action", ""), rule.get("packets", 0), rule.get("bytes", 0), rule.get("text", "")]
+            for rule in data.get("rules") or []
+        ]
+        lines.extend(_table(["Action", "Packets", "Bytes", "Rule"], rows) if rows else ["No rules."])
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _containers(raw: dict) -> str:
+    payload = raw.get("containers") or {}
+    items = payload.get("items") or []
+    lines = [
+        "# Containers",
+        "",
+        f"- Available: {payload.get('available')}",
+        f"- Count: {len(items)}",
+        "",
+    ]
+    if payload.get("error"):
+        lines.extend([str(payload.get("error")), ""])
+    rows = [
+        [
+            item.get("name", ""),
+            item.get("state", ""),
+            item.get("health") or "-",
+            item.get("image", ""),
+            item.get("ports") or "-",
+            item.get("networks") or "-",
+            item.get("status", ""),
+        ]
+        for item in items
+    ]
+    lines.extend(_table(["Name", "State", "Health", "Image", "Ports", "Networks", "Status"], rows) if rows else ["No containers."])
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _host(raw: dict) -> str:
+    host = raw.get("host") or {}
+    memory = host.get("memory") or {}
+    swap = host.get("swap") or {}
+    lines = [
+        "# Host",
+        "",
+        f"- Hostname: {host.get('hostname') or '-'}",
+        f"- Uptime: {host.get('uptime') or '-'}",
+        f"- CPU: {host.get('cpu_model') or '-'} ({host.get('cpu_count') or '-'} cores, {host.get('cpu_percent') if host.get('cpu_percent') is not None else '-'}%)",
+        f"- Load: {', '.join(str(item) for item in (host.get('load') or [])) or '-'}",
+        f"- Memory: {_pct(memory)}",
+        f"- Swap: {_pct(swap)}",
+        "",
+        "## Disks",
+        "",
+    ]
+    disks = host.get("disks") or []
+    rows = [
+        [disk.get("mount", ""), disk.get("fstype", ""), disk.get("percent", ""), disk.get("used", ""), disk.get("total", "")]
+        for disk in disks
+    ]
+    lines.extend(_table(["Mount", "Type", "Used %", "Used", "Total"], rows) if rows else ["No disks."])
+    temps = host.get("temperatures") or []
+    lines.extend(["", "## Temperatures", ""])
+    if temps:
+        lines.extend(_table(["Sensor", "Celsius"], [[item.get("name", ""), item.get("celsius", "")] for item in temps]))
+    else:
+        lines.append("No temperature sensors.")
+    users = ((raw.get("summary") or {}).get("users") or {}).get("items") or []
+    lines.extend(["", "## Users", ""])
+    login_users = [item for item in users if item.get("login")]
+    if login_users:
+        lines.extend(
+            _table(
+                ["Name", "Online", "Sessions", "Last login"],
+                [
+                    [
+                        item.get("name", ""),
+                        "yes" if item.get("online") else "no",
+                        item.get("sessions") or "-",
+                        item.get("last_login") or "-",
+                    ]
+                    for item in login_users
+                ],
+            )
+        )
+    else:
+        lines.append("No login users.")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _nginx(raw: dict) -> str:
+    payload = raw.get("nginxLogs") or {}
+    lines_src = payload.get("lines") or []
+    lines = [
+        "# Nginx",
+        "",
+        f"- Source: {payload.get('source') or '-'}",
+        f"- Lines: {len(lines_src)}",
+        "",
+    ]
+    if not lines_src:
+        lines.append("No nginx log lines.")
+        lines.append("")
+        return "\n".join(lines)
+    lines.append("```")
+    lines.extend(lines_src)
+    lines.append("```")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _table(headers: list[str], rows: list[list]) -> list[str]:
+    out = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in rows:
+        out.append("| " + " | ".join(_cell(value) for value in row) + " |")
+    return out
+
+
+def _cell(value) -> str:
+    text = "" if value is None else str(value)
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _pct(block: dict) -> str:
+    if not block:
+        return "-"
+    return f"{block.get('percent', '-')}% ({block.get('used', '-')} / {block.get('total', '-')})"

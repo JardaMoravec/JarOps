@@ -1,0 +1,40 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from jarops.check import check_model
+from jarops.firewall import generate_firewall
+from jarops.init import init_data
+from jarops.model import load_host
+from jarops.nginx import generate_nginx
+
+
+class InitDemoTest(unittest.TestCase):
+    def test_init_writes_demo_repo_and_check_passes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = init_data(root)
+            self.assertTrue((root / "config" / "host.yaml").is_file())
+            self.assertTrue((root / "config" / "firewall.yaml").is_file())
+            self.assertTrue((root / "config" / "sites" / "example.com.yaml").is_file())
+            self.assertTrue((root / "requirements.txt").is_file())
+            self.assertEqual(result["check"], [])
+            model = load_host(root)
+            self.assertEqual(check_model(model), [])
+            generated = generate_nginx(model)
+            self.assertIn("nginx/sites-available/admin.example.com", generated)
+            self.assertIn("proxy_ssl_verify off;", generated["nginx/sites-available/admin.example.com"])
+            firewall = generate_firewall(model)
+            self.assertIn("tcp dport 22", firewall)
+            self.assertIn("nft-drop-geo:", firewall)
+
+    def test_init_refuses_existing_host_without_force(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_data(root)
+            with self.assertRaises(RuntimeError):
+                init_data(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -58,6 +58,7 @@ upstream: http://127.0.0.1:8080
             )
             model = load_host(root)
             self.assertEqual(model["host"]["name"], "example")
+            self.assertEqual(model["host"]["restartServices"], [])
             self.assertEqual(model["firewall"]["dockerMailTcp"], [587])
             self.assertEqual(model["sites"][0]["file"], "example.com")
 

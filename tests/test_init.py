@@ -20,6 +20,7 @@ class InitDemoTest(unittest.TestCase):
             self.assertTrue((root / "requirements.txt").is_file())
             self.assertEqual(result["check"], [])
             model = load_host(root)
+            self.assertEqual(model["host"]["restartServices"], ["nginx", "nftables"])
             self.assertEqual(check_model(model), [])
             generated = generate_nginx(model)
             self.assertIn("nginx/sites-available/admin.example.com", generated)

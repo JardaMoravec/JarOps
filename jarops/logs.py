@@ -17,6 +17,8 @@ HUMAN_FILES = (
     "containers.md",
     "host.md",
     "nginx.md",
+    "updates.md",
+    "commands.md",
 )
 
 
@@ -37,6 +39,8 @@ def pull_logs(base_url: str, out_dir: Path, timeout: int = 60, data_dir: Path | 
         "applyStatus": _get_json(base + "/api/apply-status", timeout, token),
         "containers": _get_json(base + "/api/containers", timeout, token),
         "host": _get_json(base + "/api/host", timeout, token),
+        "updates": _get_json(base + "/api/updates?refresh=0", timeout, token),
+        "commands": _get_json(base + "/api/commands", timeout, token),
     }
     (out_dir / "raw.json").write_text(
         json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
@@ -90,6 +94,8 @@ def _render_human(raw: dict) -> dict[str, str]:
         "containers.md": _containers(raw),
         "host.md": _host(raw),
         "nginx.md": _nginx(raw),
+        "updates.md": _updates(raw),
+        "commands.md": _commands(raw),
         "report.md": _overview(raw),
     }
 
@@ -115,6 +121,8 @@ def _overview(raw: dict) -> str:
         f"- Drops by chain: input {by_kind.get('in', 0)}, forward {by_kind.get('fwd', 0)}, output {by_kind.get('out', 0)}, geo {by_kind.get('geo', 0)}",
         f"- Containers: {running} running / {len(containers)} total",
         f"- Nginx log lines: {len((raw.get('nginxLogs') or {}).get('lines') or [])}",
+        f"- Package updates: {(raw.get('updates') or {}).get('count', '-')}",
+        f"- Command log entries: {(raw.get('commands') or {}).get('count', '-')}",
         "",
         "## Reports",
         "",
@@ -123,6 +131,8 @@ def _overview(raw: dict) -> str:
         "- [Containers](containers.md)",
         "- [Host](host.md)",
         "- [Nginx](nginx.md)",
+        "- [Updates](updates.md)",
+        "- [Commands](commands.md)",
         "",
         "## Recent incidents",
         "",
@@ -301,6 +311,60 @@ def _nginx(raw: dict) -> str:
     lines.append("```")
     lines.extend(lines_src)
     lines.append("```")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _updates(raw: dict) -> str:
+    payload = raw.get("updates") or {}
+    packages = payload.get("packages") or []
+    lines = [
+        "# Updates",
+        "",
+        f"- Source: {payload.get('source') or '-'}",
+        f"- Count: {payload.get('count', len(packages))}",
+        f"- Reboot required: {payload.get('rebootRequired')}",
+        "",
+    ]
+    rows = [
+        [
+            item.get("name", ""),
+            item.get("current", ""),
+            item.get("candidate", ""),
+            item.get("suite", ""),
+            item.get("arch", ""),
+        ]
+        for item in packages
+    ]
+    lines.extend(_table(["Package", "Current", "Candidate", "Suite", "Arch"], rows) if rows else ["No package updates."])
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _commands(raw: dict) -> str:
+    payload = raw.get("commands") or {}
+    items = payload.get("items") or []
+    lines = [
+        "# Commands",
+        "",
+        f"- Source: {payload.get('source') or '-'}",
+        f"- Count: {payload.get('count', len(items))}",
+        "",
+    ]
+    rows = [
+        [
+            item.get("time", ""),
+            item.get("source", ""),
+            item.get("command", ""),
+            item.get("target") or "",
+            "yes" if item.get("ok") else "no",
+            item.get("detail") or "",
+        ]
+        for item in items
+    ]
+    lines.extend(
+        _table(["Time", "Source", "Command", "Target", "OK", "Detail"], rows) if rows else ["No command log entries."]
+    )
     lines.append("")
     return "\n".join(lines)
 

@@ -14,7 +14,7 @@ if ! python3 -c "import jarops" >/dev/null 2>&1; then
 fi
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'code=$?; rm -rf "$TMP"; jarops_audit "$code"; exit "$code"' EXIT
 python3 -m jarops generate --data "$DATA_DIR" --out "$TMP"
 SRC="$TMP/nginx"
 

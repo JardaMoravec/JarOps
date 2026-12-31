@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the read-only jarops API on localhost.
+# Install the jarops host API on localhost.
 # Usage: sudo bash scripts/install-api.sh --data /path/to/data-repo
 
 set -euo pipefail
@@ -20,6 +20,7 @@ if ! python3 -c "import jarops" >/dev/null 2>&1; then
 fi
 
 install -d -m 700 /etc/jarops
+install -d -m 755 /var/lib/jarops
 if [ ! -s /etc/jarops/api.token ]; then
   python3 - <<'PY'
 from pathlib import Path
@@ -32,7 +33,7 @@ fi
 PYTHON=$(command -v python3)
 cat > /etc/systemd/system/jarops-api.service <<EOF
 [Unit]
-Description=jarops read-only host API
+Description=jarops host API
 After=network.target nftables.service docker.service
 
 [Service]

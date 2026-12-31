@@ -36,8 +36,8 @@ Replace the demo values, then:
 
 ```bash
 python -m pip install -r requirements.txt
-jarops check --data .
-jarops generate --data . --out .generated
+jarops check
+jarops generate --out .generated
 ```
 """,
     ".github/workflows/apply.yml": """name: Apply server data
@@ -79,6 +79,7 @@ host:
   wgPort: 51820
   logsUrl: https://logs.example.com
   healthHost: example.com
+  restartServices: [nginx, nftables]
   adminAllow:
     - 127.0.0.1
     - ::1

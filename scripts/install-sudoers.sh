@@ -9,6 +9,8 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+trap 'code=$?; python3 -c "from jarops.audit import log_event; log_event(\"install-sudoers.sh\", ok=($code==0), source=\"script\")" >/dev/null 2>&1 || true; exit $code' EXIT
+
 USER_NAME=""
 while [ $# -gt 0 ]; do
   case "$1" in

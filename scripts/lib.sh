@@ -1,5 +1,19 @@
 # Shared helpers for jarops host scripts.
 
+jarops_audit() {
+  local ok=$1
+  local detail=${2:-}
+  python3 - "$0" "$ok" "$detail" <<'PY' >/dev/null 2>&1 || true
+import sys
+from pathlib import Path
+from jarops.audit import log_event
+script = Path(sys.argv[1]).name
+ok = sys.argv[2] == "0"
+detail = sys.argv[3]
+log_event(script, ok=ok, source="script", detail="" if ok else detail)
+PY
+}
+
 jarops_resolve_data() {
   DATA_DIR=${JAROPS_DATA:-}
   JAROPS_ARGS=()
@@ -66,3 +80,5 @@ from jarops.model import load_host
 print(load_host(Path(sys.argv[1]))["host"][sys.argv[2]])
 PY
 }
+
+trap 'jarops_audit $?' EXIT

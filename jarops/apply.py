@@ -10,6 +10,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from jarops.audit import log_event
 from jarops.firewall import generate_firewall
 from jarops.geo import refresh_geo
 from jarops.nginx import generate_nginx
@@ -43,6 +44,7 @@ def apply_model(model: dict, data_dir: Path) -> dict:
         result["ok"] = True
         result["finished"] = datetime.now(timezone.utc).isoformat()
         _write_status(result)
+        log_event("apply", ok=True, source="cli", target=str(data_dir))
         return result
     except Exception as exc:
         result["error"] = str(exc)
@@ -53,6 +55,7 @@ def apply_model(model: dict, data_dir: Path) -> dict:
         except Exception as reload_exc:
             result["rollback_error"] = str(reload_exc)
         _write_status(result)
+        log_event("apply", ok=False, source="cli", target=str(data_dir), detail=str(exc))
         raise
 
 

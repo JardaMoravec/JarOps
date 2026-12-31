@@ -2,7 +2,7 @@
 
 Obecný balíček na správu hostitele: firewall, nginx, Certbot a logy.
 
-Datový projekt nainstaluje `jarops` jako závislost a předá mu `--data`. Tento soubor je česká dokumentace. Hlavní anglický návod je v [README.md](README.md). Konkrétní IP, domény a compose patří do dat.
+Datový projekt nainstaluje `jarops` jako závislost. Příkazy berou `--data`, když je potřeba. Když chybí, `jarops` použije `JAROPS_DATA`, jinak aktuální složku. Tento soubor je česká dokumentace. Hlavní anglický návod je v [README.md](README.md). Konkrétní IP, domény a compose patří do dat.
 
 ## Co umí
 
@@ -14,8 +14,11 @@ Datový projekt nainstaluje `jarops` jako závislost a předá mu `--data`. Tent
 - Zapíše náhled nginx a firewallu.
 - Aplikuje konfiguraci na Linux server: nginx a nftables na hostu.
 - Reloadne nginx a při chybě apply vrátí nginx.
-- Provozuje read-only API hostitele pro logy, kontejnery a stav systému.
+- Provozuje API hostitele pro logy, kontejnery a stav systému.
+- Spustí, zastaví nebo restartuje povolenou systemd službu přes to API.
+- Zjistí aktualizace balíčků hostitele a umí je nainstalovat přes to API.
 - Stáhne data z toho API na PC ke kontrole v IDE.
+- Na VPS loguje měnící příkazy hostitele a ten audit stáhne přes `logs pull`.
 - Přidá doménu a certifikát Let's Encrypt.
 - Zamkne admin weby na povolené IP.
 - Převede obnovu Certbotu na webroot.
@@ -27,6 +30,8 @@ Datový projekt nainstaluje `jarops` jako závislost a předá mu `--data`. Tent
 ```bash
 python -m pip install .
 jarops check --data /path/to/data-repo
+# nebo z datového repozitáře:
+jarops check
 ```
 
 ## Architektura
@@ -61,7 +66,7 @@ flowchart TB
 
 Jak spolu komunikují:
 
-1. Na PC upravíš datové soubory a spustíš `jarops check --data .`. Na serveru se ještě nic nemění.
+1. Na PC upravíš datové soubory a z datového repozitáře spustíš `jarops check`. Na serveru se ještě nic nemění.
 2. Pushneš datové repo na GitHub.
 3. Runner na VPS si job vyzvedne odchozím HTTPS na GitHub. GitHub na server SSH neotevírá.
 4. Runner nainstaluje `jarops` z GitHubu, checkoutne data, spustí `check` a pak `sudo jarops apply`.
@@ -74,16 +79,19 @@ SSH je jen pro první instalaci runneru, sudoers a nouzovou opravu. Běžný dep
 
 ```
 jarops/                 Python balík
-jarops/cli.py           příkazy init, check, generate, apply, api, syncthing a logs pull
+jarops/cli.py           příkazy init, check, generate, apply, api, service, updates, syncthing a logs pull
 jarops/syncthing.py     vypnutí Syncthing STUN keepalive
 jarops/init.py          vytvoření lokálního datového repozitáře s demo soubory
 jarops/model.py         načtení a kontrola host.yaml, firewall.yaml a sites
 jarops/nginx.py         generování vhostů a snippetů
 jarops/firewall.py      generování nftables
 jarops/observe.py       čtení firewall logů, kontejnerů a stavu hostitele
-jarops/api.py           read-only API na localhostu
+jarops/api.py           API na localhostu pro logy, ovládání služby a aktualizace
+jarops/service.py       start, stop nebo restart povolené systemd služby
+jarops/updates.py       výpis a instalace aktualizací balíčků hostitele
 jarops/check.py         kontrola vygenerovaného nginx a firewallu
 jarops/apply.py         zápis nginx na hostu, reload nginx, nahrání firewallu
+jarops/audit.py         zápis měnících příkazů hostitele do auditu na VPS
 jarops/logs.py          stažení dat API z host.logsUrl
 scripts/                hostitelské skripty
 scripts/lib.sh          společné --data a čtení host.yaml
@@ -96,7 +104,7 @@ scripts/sync-debian-nginx.sh vygenerování nginx z YAML a instalace na host
 scripts/install-runner.sh self-hosted GitHub runner
 scripts/install-sudoers.sh apply právo pro runner
 scripts/jarops-apply.sh apply wrapper pro sudo
-scripts/install-api.sh  služba read-only API hostitele
+scripts/install-api.sh  služba API hostitele
 tests/                  testy balíku
 .github/workflows/      testy při pushi
 pyproject.toml          metadata balíku a příkaz jarops
@@ -131,6 +139,7 @@ host:
   wgPort: 51820
   logsUrl: https://logs.example.com
   healthHost: example.com
+  restartServices: [nginx, nftables]
 ```
 
 `config/firewall.yaml`:
@@ -247,32 +256,206 @@ python -m pip install .
 
 ```bash
 jarops --help
-jarops check --data .
+jarops check
 ```
 
-Příkazy pouštěj z datového repozitáře, nebo předej `--data /path/to/data-repo`.
+Příkazy pouštěj z datového repozitáře. `--data` je volitelné: když chybí, použije se `JAROPS_DATA`, jinak aktuální složka. Z jiné složky předej `--data /path/to/data-repo`.
 
 První instalace na VPS je samostatný jednorázový krok níže. Server si `jarops` později nainstaluje sám z `requirements.txt` datového repa.
 
 ## Příkazy
 
-Spouštěj je z datového repozitáře, nebo předej `--data`.
+Datové příkazy pouštěj z datového repozitáře. `--data DIR` je volitelné. Když chybí, `jarops` použije `JAROPS_DATA`, jinak aktuální složku s `config/host.yaml`. `jarops --help` a `jarops COMMAND --help` vypíšou stejné parametry.
+
+U každého příkazu je **Mění:**
+- **nic** — jen čte nebo vypisuje
+- **lokál** — zapisuje soubory na PC
+- **VPS** — mění server
+- **lokál i VPS** — zapisuje na obou stranách
+
+### `jarops init`
+
+**Mění:** lokál
+
+Vytvoří lokální datový repozitář s demo soubory.
+
+- `--data DIR` — cílový repozitář, výchozí `.`
+- `--force` — přepíše existující demo soubory
 
 ```bash
-jarops check --data .
-jarops generate --data . --out .generated
-jarops logs pull --data . --out .server-state
-sudo jarops apply --data .
+jarops init --data ../data-repo
 ```
 
-- `check` vygeneruje nginx a firewall z YAML dat a výsledek ověří. Nic nezapisuje.
-- `generate` zapíše náhled do `--out`.
-- `apply` běží na Linuxu jako root. Zkontroluje data, případně doinstaluje `nginx` a `nftables`, zazálohuje `/etc/nginx`, zapíše nginx, reloadne službu, obnoví geo seznamy a nahraje nftables. Při chybě vrátí nginx.
-- `jarops geo-update --data .` obnoví geo include soubor z `geoDrop.sources` a nainstaluje týdenní cron.
-- `logs pull` stáhne summary, incidenty, nginx logy, kontejnery, stav hostitele a stav apply z `host.logsUrl`. Posílá jen GET s API tokenem.
-- `sudo jarops syncthing disable-stun` nastaví Syncthing STUN keepalive na 0 a službu restartuje. Hodí se na hostitele s veřejnou IP, když odchozí UDP 3478 zůstává zavřené.
+### `jarops check`
 
-`apply` na Windows skončí chybou.
+**Mění:** nic
+
+Vygeneruje nginx a firewall z YAML a výsledek ověří. Nic nezapisuje.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+
+```bash
+jarops check
+```
+
+### `jarops generate`
+
+**Mění:** lokál
+
+Zapíše náhled nginx a firewallu.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--out DIR` — výstupní složka, povinná, obvykle `.generated`
+
+```bash
+jarops generate --out .generated
+```
+
+### `jarops apply`
+
+**Mění:** VPS
+
+Aplikuje vygenerovanou konfiguraci na Linux server jako root. Zkontroluje data, případně doinstaluje `nginx` a `nftables`, zazálohuje `/etc/nginx`, zapíše nginx, reloadne službu, obnoví geo seznamy a nahraje nftables. Při chybě vrátí nginx. Na Windows skončí chybou.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+
+```bash
+sudo jarops apply
+```
+
+### `jarops geo-update`
+
+**Mění:** VPS
+
+Obnoví geo include soubor z `geoDrop.sources` a nainstaluje týdenní cron. Běží na serveru.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+
+```bash
+sudo jarops geo-update
+```
+
+### `jarops api serve`
+
+**Mění:** nic
+
+Spustí API hostitele na localhostu. Na VPS ho startuje `jarops-api.service`. Jen obsluhuje požadavky.
+
+- `--data DIR` — datový repozitář pro IP hostitele, geo set a `restartServices`; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--host ADDR` — adresa, výchozí `127.0.0.1`
+- `--port PORT` — port, výchozí `9088`
+- `--demo` — demo data bez čtení živého hostitele
+
+```bash
+jarops api serve --demo
+```
+
+### `jarops api token`
+
+**Mění:** VPS
+
+Vytvoří API token na serveru, pokud chybí, a vypíše cestu k souboru. Existující soubor tokenu nechá beze změny.
+
+- `--file PATH` — soubor tokenu, výchozí `/etc/jarops/api.token`
+
+```bash
+sudo jarops api token
+```
+
+### `jarops service start`
+
+**Mění:** VPS
+
+Požádá API hostitele o start jedné systemd služby uvedené v `host.restartServices`.
+
+- `NAME` — jméno služby, povinné, třeba `nginx`
+- `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--url URL` — přepíše `host.logsUrl`
+
+```bash
+jarops service start nginx
+```
+
+### `jarops service stop`
+
+**Mění:** VPS
+
+Požádá API hostitele o zastavení jedné systemd služby uvedené v `host.restartServices`. Zastavený `nginx` shodí weby. Zastavený `nftables` vypne firewall.
+
+- `NAME` — jméno služby, povinné, třeba `nginx`
+- `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--url URL` — přepíše `host.logsUrl`
+
+```bash
+jarops service stop nginx
+```
+
+### `jarops service restart`
+
+**Mění:** VPS
+
+Požádá API hostitele o restart jedné systemd služby uvedené v `host.restartServices`.
+
+- `NAME` — jméno služby, povinné, třeba `nginx`
+- `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--url URL` — přepíše `host.logsUrl`
+
+```bash
+jarops service restart nginx
+```
+
+### `jarops updates check`
+
+**Mění:** VPS
+
+Zjistí přes API hostitele, které balíčky jdou nainstalovat. Ve výchozím stavu API nejdřív spustí `apt-get update` a tím obnoví seznamy balíčků na serveru. `--no-refresh` seznamy nechá beze změny.
+
+- `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--url URL` — přepíše `host.logsUrl`
+- `--no-refresh` — přeskočí `apt-get update` a použije aktuální seznamy balíčků
+
+```bash
+jarops updates check
+```
+
+### `jarops updates install`
+
+**Mění:** VPS
+
+Požádá API hostitele o instalaci dostupných aktualizací přes `apt-get upgrade`.
+
+- `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--url URL` — přepíše `host.logsUrl`
+
+```bash
+jarops updates install
+```
+
+### `jarops logs pull`
+
+**Mění:** lokál
+
+Stáhne data API do lokální složky. Posílá jen GET s API tokenem. Server nemění. Součástí je i audit příkazů z VPS.
+
+- `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--url URL` — přepíše `host.logsUrl`
+- `--out DIR` — výstupní složka, výchozí `.server-state`
+
+```bash
+jarops logs pull
+```
+
+### `jarops syncthing disable-stun`
+
+**Mění:** VPS
+
+Nastaví Syncthing STUN keepalive na 0 a službu restartuje. Spouštěj jako root na Linux serveru. Hodí se na hostitele s veřejnou IP, když odchozí UDP 3478 zůstává zavřené.
+
+- `--config PATH` — cesta k `config.xml`; parametr lze opakovat. Když chybí, `jarops` hledá obvyklá umístění.
+
+```bash
+sudo jarops syncthing disable-stun
+```
 
 ## Workflow na PC
 
@@ -288,11 +471,11 @@ flowchart TB
 ```
 
 1. Uprav `config/host.yaml`, `config/firewall.yaml` nebo soubor v `config/sites/`. Nová doména je nový soubor webu. Změna domácí IP je `host.homeIp`.
-2. Spusť `jarops check --data .`.
-3. Volitelně `jarops generate --data . --out .generated`.
+2. Spusť `jarops check`.
+3. Volitelně `jarops generate --out .generated`.
 4. Commitni data. `jarops` commituj jen při změně nástroje.
 5. Pushni datový repozitář. Apply na serveru provede jeho GitHub workflow.
-6. Z datového repozitáře spusť `jarops logs pull --data . --out .server-state` a v IDE otevři `.server-state/overview.md`. Pro plnou AI analýzu dej `raw.json`.
+6. Z datového repozitáře spusť `jarops logs pull` a v IDE otevři `.server-state/overview.md`. Pro plnou AI analýzu dej `raw.json`.
 
 ## Workflow nasazení
 
@@ -361,41 +544,150 @@ Cesta `/opt/jarops` je checkout nebo instalace skriptů. Data zůstanou ve svém
 
 ## Skripty
 
-Skripty berou `--data DIR` nebo `JAROPS_DATA`. Když je aktuální složka datový repozitář s `config/host.yaml`, `--data` může být `.`.
+Skripty berou `--data DIR` nebo `JAROPS_DATA`. Když obojí chybí a aktuální složka má `config/host.yaml`, použije se aktuální složka. Pouštěj je jako root na Linux serveru. Značka **Mění:** je stejná jako u příkazů.
 
-Nová doména:
+### `scripts/add-nginx-site.sh`
 
-```bash
-sudo bash scripts/add-nginx-site.sh --data /path/to/data-repo --domain app.example.com --upstream http://127.0.0.1:8090
-sudo bash scripts/add-nginx-site.sh --data /path/to/data-repo --domain tools.example.com --upstream https://127.0.0.1:9443 --admin
-```
+**Mění:** VPS
 
-- `--domain` je doména, název certifikátu i souboru vhostu
-- `--upstream` je `http://` nebo `https://` cíl
-- `--www` přidá `www`
-- `--admin` zapne zámek z `host.adminAllow`
+Přidá doménu, vyžádá certifikát Let's Encrypt a aplikuje nginx. Zapíše YAML webu do datového repozitáře na serveru.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+- `--domain NAME` — doména, název certifikátu i souboru vhostu
+- `--upstream URL` — cíl `http://` nebo `https://`
+- `--www` — přidá i `www.NAME`
+- `--admin` — zapne zámek z `host.adminAllow`
 
 DNS A záznam musí předem ukazovat na server. Když certifikát selže, HTTP vhost zůstane a příkaz jde spustit znovu.
 
-Nginx na hostu:
-
 ```bash
-sudo bash scripts/install-host-nginx.sh --data /path/to/data-repo
-sudo bash scripts/reload-nginx.sh --data /path/to/data-repo
-sudo bash scripts/nginx-admin-lock.sh --data /path/to/data-repo
+sudo bash scripts/add-nginx-site.sh --domain app.example.com --upstream http://127.0.0.1:8090 --www
 ```
 
-Nginx, firewall, runner a `jarops` běží na hostu. Docker zůstává u aplikačních kontejnerů, třeba WireGuardu nebo samotných webů.
+### `scripts/install-host-nginx.sh`
 
-Certbot používá webroot `/var/www/letsencrypt`:
+**Mění:** VPS
+
+Případně nainstaluje host nginx a aplikuje vygenerovanou konfiguraci.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+
+```bash
+sudo bash scripts/install-host-nginx.sh
+```
+
+### `scripts/reload-nginx.sh`
+
+**Mění:** VPS
+
+Vygeneruje nginx z YAML, nainstaluje ho na host a službu reloadne.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+
+```bash
+sudo bash scripts/reload-nginx.sh
+```
+
+### `scripts/nginx-admin-lock.sh`
+
+**Mění:** VPS
+
+Znovu aplikuje vygenerovaný nginx, aby admin vhosty použily `host.adminAllow`.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+
+```bash
+sudo bash scripts/nginx-admin-lock.sh
+```
+
+### `scripts/sync-debian-nginx.sh`
+
+**Mění:** VPS
+
+Vygeneruje nginx z YAML a nainstaluje ho do `/etc/nginx`. Používá ho reload.
+
+- `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
+
+```bash
+sudo bash scripts/sync-debian-nginx.sh
+```
+
+### `scripts/migrate-certbot-webroot.sh`
+
+**Mění:** VPS
+
+Převede obnovu Let's Encrypt z nginx pluginu na webroot `/var/www/letsencrypt`. Certifikáty znovu nevydává.
 
 ```bash
 sudo bash scripts/migrate-certbot-webroot.sh
 ```
 
-## Read-only API
+### `scripts/certbot-reload-nginx.sh`
 
-Na VPS běží `jarops api serve` na `127.0.0.1:9088`. nginx ho zveřejní na `host.logsUrl` za admin IP zámkem. API přijímá jen GET:
+**Mění:** VPS
+
+Deploy hook Certbotu: po obnově certifikátu reloadne nginx. Bere stejné `--data` jako reload.
+
+```bash
+sudo bash scripts/certbot-reload-nginx.sh
+```
+
+### `scripts/install-api.sh`
+
+**Mění:** VPS
+
+Nainstaluje token API a službu `jarops-api.service`.
+
+- `--data DIR` — datový repozitář předaný do `jarops api serve`; výchozí `JAROPS_DATA` nebo aktuální složka
+
+```bash
+sudo bash scripts/install-api.sh --data /opt/data-repo
+```
+
+### `scripts/install-runner.sh`
+
+**Mění:** VPS
+
+Nainstaluje self-hosted GitHub runner. Runner se k GitHubu připojuje odchozím spojením.
+
+- `--url URL` — URL datového repa, povinné
+- `--token TOKEN` — registrační token runneru, povinný
+- `--name NAME` — jméno runneru, výchozí krátké jméno hostitele
+- `--labels LABELS` — štítky runneru, výchozí `jarops`
+
+```bash
+sudo bash scripts/install-runner.sh --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
+```
+
+### `scripts/install-sudoers.sh`
+
+**Mění:** VPS
+
+Povolí uživateli runneru spustit jen `/usr/local/sbin/jarops-apply`.
+
+- `--user NAME` — uživatel runneru, povinný, třeba `github-runner`
+
+```bash
+sudo bash scripts/install-sudoers.sh --user github-runner
+```
+
+### `scripts/jarops-apply.sh`
+
+**Mění:** VPS
+
+Sudo wrapper pro GitHub runner.
+
+- první argument — cesta k datovému repozitáři
+
+```bash
+sudo /usr/local/sbin/jarops-apply /opt/data-repo
+```
+
+Nginx, firewall, runner a `jarops` běží na hostu. Docker zůstává u aplikačních kontejnerů, třeba WireGuardu nebo samotných webů.
+
+## API hostitele
+
+Na VPS běží `jarops api serve` na `127.0.0.1:9088`. nginx ho zveřejní na `host.logsUrl` za admin IP zámkem. Čtení používá GET:
 
 - `/api/summary`
 - `/api/incidents`
@@ -404,8 +696,17 @@ Na VPS běží `jarops api serve` na `127.0.0.1:9088`. nginx ho zveřejní na `h
 - `/api/apply-status`
 - `/api/containers`
 - `/api/host`
+- `/api/updates` — aktualizace balíčků; `refresh=0` přeskočí `apt-get update`
+- `/api/commands` — poslední měnící příkazy `jarops` z `/var/lib/jarops/commands.log`
 
-POST, PUT, PATCH a DELETE vrátí 405. Každý požadavek potřebuje `Authorization: Bearer` s tokenem z `/etc/jarops/api.token`. Token do gitu nepatří.
+Zápisy:
+
+- `POST /api/service/start` s JSON `{"name":"nginx"}`. Jméno musí být v `host.restartServices`.
+- `POST /api/service/stop` s JSON `{"name":"nginx"}`. Jméno musí být v `host.restartServices`.
+- `POST /api/service/restart` s JSON `{"name":"nginx"}`. Jméno musí být v `host.restartServices`.
+- `POST /api/updates/install` nainstaluje dostupné aktualizace balíčků.
+
+Ostatní POST cesty, PUT, PATCH a DELETE vrátí 405. Každý požadavek potřebuje `Authorization: Bearer` s tokenem z `/etc/jarops/api.token`. Token do gitu nepatří.
 
 Instalace jednou jako root:
 
@@ -420,7 +721,7 @@ Token zkopíruj na PC jako `.jarops/api.token` v datovém repozitáři, nebo nas
 Z datového repozitáře:
 
 ```bash
-jarops logs pull --data . --out .server-state
+jarops logs pull
 ```
 
 Vznikne:
@@ -432,6 +733,8 @@ Vznikne:
 - `containers.md`
 - `host.md`
 - `nginx.md`
+- `updates.md`
+- `commands.md`
 - `report.md` — stejný obsah jako `overview.md`
 
 Markdown soubory otevři v IDE. `raw.json` použij, když má AI projít nefiltrovaná data z API.

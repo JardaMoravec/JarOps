@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import re
 from pathlib import Path
 
 from jarops.yaml_lite import load_yaml_file
+
+SERVICE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]*$")
 
 HOST_FILE = "config/host.yaml"
 REQUIRED_HOST = (
@@ -24,6 +28,28 @@ def find_data_file(data_dir: Path) -> Path:
     if path.is_file():
         return path
     raise FileNotFoundError(f"Missing {HOST_FILE} in {data_dir}")
+
+
+def resolve_data_dir(explicit: str | None = None) -> Path:
+    """Return the data repository path.
+
+    Order: explicit --data, then JAROPS_DATA, then the current folder.
+    """
+    raw = (explicit or "").strip()
+    source = "--data"
+    if not raw:
+        raw = os.environ.get("JAROPS_DATA", "").strip()
+        source = "JAROPS_DATA"
+    if not raw:
+        raw = "."
+        source = "current folder"
+    path = Path(raw).expanduser()
+    if not (path / HOST_FILE).is_file():
+        raise FileNotFoundError(
+            f"Missing {HOST_FILE} in {path} ({source}). "
+            "Run from the data repository, pass --data DIR, or set JAROPS_DATA."
+        )
+    return path.resolve()
 
 
 def _load_sites_dir(sites_dir: Path) -> list[dict]:
@@ -74,6 +100,7 @@ def load_host(data_dir: Path) -> dict:
     missing = [key for key in REQUIRED_HOST if not host.get(key)]
     if missing:
         raise ValueError("host is missing: " + ", ".join(missing))
+    host["restartServices"] = _restart_services(host.get("restartServices"))
     geo = firewall.get("geoDrop")
     if geo is not None:
         if not isinstance(geo, dict) or not geo.get("setName") or not geo.get("include"):
@@ -91,3 +118,26 @@ def load_host(data_dir: Path) -> dict:
         "sites": sites,
         "data_dir": data_dir,
     }
+
+
+def normalize_service_name(name: str) -> str:
+    value = str(name or "").strip()
+    if value.endswith(".service"):
+        value = value[: -len(".service")]
+    return value
+
+
+def _restart_services(raw) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("host.restartServices must be a list")
+    names = []
+    for item in raw:
+        name = normalize_service_name(item)
+        if not SERVICE_NAME_RE.fullmatch(name):
+            raise ValueError(f"invalid restart service name: {item}")
+        names.append(name)
+    if len(names) != len(set(names)):
+        raise ValueError("host.restartServices names must be unique")
+    return names

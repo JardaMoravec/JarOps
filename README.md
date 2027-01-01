@@ -173,7 +173,7 @@ names: [example.com]
 upstream: http://127.0.0.1:8080
 ```
 
-Required fields are `name`, `serverIp`, `homeIp`, `vpn`, `logsUrl` and at least one site file. `dockerNets`, `dockerWg` and `wgPort` are optional. Keep them when the firewall filters Docker or WireGuard networks. `firewall.yaml` holds the packet policy: public ports, SSH, allowed extras, forward, output, mail ports and geo drop. A drop forward chain keeps Docker published app ports closed; nginx then reaches those apps on localhost. `forward.allow` opens only the published ports that are not HTTP, such as mail or Syncthing. `forward.policy: accept` and `output.policy: accept` leave those chains open. Address names such as `homeIp` resolve from `host.yaml`.
+Required fields are `name`, `serverIp`, `homeIp`, `vpn`, `logsUrl` and at least one site file. `dockerNets`, `dockerWg` and `wgPort` are optional. Keep them when the firewall filters Docker or WireGuard networks. `firewall.yaml` holds the packet policy: public ports, SSH, allowed extras, forward, output, mail ports and geo drop. A drop forward chain keeps Docker published app ports closed; nginx then reaches those apps on localhost. `forward.allow` opens only the published ports that are not HTTP, such as mail or Syncthing. `forward.policy: accept` and `output.policy: accept` leave those chains open. Address names such as `homeIp` resolve from `host.yaml`. `log.ignoreBroadcast: true` drops unwanted broadcast and multicast without logging it; traffic allowed in `input` still passes. `dockerNets` accepts one network or a list. `forward.blockPrivate: true` stops containers from opening connections to private networks, except DNS and `forward.internal`, and leaves IPv6 forwarding closed.
 
 ## Local install
 

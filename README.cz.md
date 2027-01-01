@@ -172,7 +172,7 @@ names: [example.com]
 upstream: http://127.0.0.1:8080
 ```
 
-Povinné jsou `name`, `serverIp`, `homeIp`, `vpn`, `logsUrl` a aspoň jeden soubor webu. `dockerNets`, `dockerWg` a `wgPort` jsou volitelné. Nech je, když firewall filtruje Docker nebo WireGuard sítě. `firewall.yaml` drží paketovou politiku: veřejné porty, SSH, další povolené služby, forward, output, poštovní porty a geo drop. Forward s `policy drop` nechá zveřejněné aplikační porty Dockeru zavřené; nginx se k těm aplikacím dostane na localhostu. `forward.allow` otevře jen zveřejněné porty, které nejsou HTTP, třeba poštu nebo Syncthing. `forward.policy: accept` a `output.policy: accept` nechají ty řetězy otevřené. Jména adres jako `homeIp` se berou z `host.yaml`.
+Povinné jsou `name`, `serverIp`, `homeIp`, `vpn`, `logsUrl` a aspoň jeden soubor webu. `dockerNets`, `dockerWg` a `wgPort` jsou volitelné. Nech je, když firewall filtruje Docker nebo WireGuard sítě. `firewall.yaml` drží paketovou politiku: veřejné porty, SSH, další povolené služby, forward, output, poštovní porty a geo drop. Forward s `policy drop` nechá zveřejněné aplikační porty Dockeru zavřené; nginx se k těm aplikacím dostane na localhostu. `forward.allow` otevře jen zveřejněné porty, které nejsou HTTP, třeba poštu nebo Syncthing. `forward.policy: accept` a `output.policy: accept` nechají ty řetězy otevřené. Jména adres jako `homeIp` se berou z `host.yaml`. `log.ignoreBroadcast: true` zahodí nechtěný broadcast a multicast bez zápisu do logu; provoz povolený v `input` dál projde. `dockerNets` přijímá jednu síť i seznam. `forward.blockPrivate: true` zabrání kontejnerům navazovat spojení do privátních sítí kromě DNS a `forward.internal` a nechá forward přes IPv6 zavřený.
 
 ## Lokální instalace
 

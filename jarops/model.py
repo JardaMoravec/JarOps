@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from pathlib import Path
@@ -100,6 +101,8 @@ def load_host(data_dir: Path) -> dict:
     if missing:
         raise ValueError("host is missing: " + ", ".join(missing))
     host["restartServices"] = _restart_services(host.get("restartServices"))
+    if isinstance(host.get("dockerNets"), list):
+        host["dockerNets"] = _network_list(host["dockerNets"])
     geo = firewall.get("geoDrop")
     if geo is not None:
         if not isinstance(geo, dict) or not geo.get("setName") or not geo.get("include"):
@@ -158,6 +161,15 @@ def normalize_service_name(name: str) -> str:
     if value.endswith(".service"):
         value = value[: -len(".service")]
     return value
+
+
+def _network_list(raw: list) -> list[str]:
+    """Validate IPv4 networks and merge overlaps, which nftables sets reject."""
+    try:
+        nets = [ipaddress.IPv4Network(str(item)) for item in raw]
+    except ValueError as exc:
+        raise ValueError(f"invalid host.dockerNets: {exc}") from exc
+    return [str(net) for net in ipaddress.collapse_addresses(nets)]
 
 
 def _restart_services(raw) -> list[str]:

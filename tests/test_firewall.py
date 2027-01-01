@@ -40,6 +40,43 @@ class FirewallYamlTest(unittest.TestCase):
             self.assertNotIn("tcp dport 22000", text)
             self.assertNotIn("tcp dport 587", text)
 
+    def test_ignore_broadcast_drops_silently_after_accept_rules(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_data(root)
+            model = load_host(root)
+            self.assertNotIn("pkttype", generate_firewall(model))
+            model["firewall"]["log"]["ignoreBroadcast"] = True
+            text = generate_firewall(model)
+            quiet = text.index("meta pkttype broadcast counter drop")
+            self.assertLess(text.index("tcp dport { 80, 443 } counter accept"), quiet)
+            self.assertLess(quiet, text.index("nft-drop-in:"))
+            self.assertIn("meta pkttype multicast counter drop", text)
+
+    def test_multiple_docker_nets_and_blocked_private(self):
+        from jarops.check import check_model
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_data(root)
+            host = root / "config" / "host.yaml"
+            host.write_text(host.read_text(encoding="utf-8").replace(
+                "dockerNets: 172.16.0.0/12", "dockerNets: [172.16.0.0/12, 192.168.32.0/20]"), encoding="utf-8")
+            (root / "config" / "firewall.yaml").write_text(
+                "forward:\n  internal:\n    - from: dockerNets\n      to: dockerNets\n"
+                "  blockPrivate: true\n  outboundUdp: [53, 123]\n  outboundTcp: [53, 443, 587]\n"
+                "output:\n  policy: accept\n", encoding="utf-8")
+            model = load_host(root)
+            self.assertEqual(check_model(model), [])
+            text = generate_firewall(model)
+            nets = "{ 172.16.0.0/12, 192.168.32.0/20 }"
+            chain = text[text.index("chain forward"):]
+            block = chain.index("192.168.0.0/16 } counter drop")
+            self.assertLess(chain.index(f"ip saddr {nets} ip daddr {nets} counter accept"), block)
+            self.assertLess(chain.index("udp dport 53 counter accept"), block)
+            self.assertLess(block, chain.index("icmp"))
+            self.assertLess(block, chain.index("tcp dport { 53, 443, 587 } counter accept"))
+            self.assertNotIn("nfproto ipv6", chain)
+
     def test_accept_policy_leaves_forward_and_output_open(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

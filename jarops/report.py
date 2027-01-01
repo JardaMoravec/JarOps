@@ -249,11 +249,35 @@ def _group_table(groups: list[dict]) -> list[str]:
     return _table(headers + (["Owner"] if owner else []), rows, "No incidents.")
 
 
+def _from_container(item: dict) -> bool:
+    """A blocked connection opened by a container towards the outside."""
+    if item.get("kind") != "fwd":
+        return False
+    owner = str(item.get("owner") or "")
+    if owner.startswith("container "):
+        return "->" not in owner
+    iface = str(item.get("iface") or "")
+    return not owner.startswith("destination") and (iface == "docker0" or iface.startswith("br-"))
+
+
+def _container_name(item: dict) -> str:
+    owner = str(item.get("owner") or "")
+    return owner.removeprefix("container ") if owner.startswith("container ") else _ip(item.get("src"))
+
+
 def _incidents_status(raw: dict) -> tuple:
     items = _items(raw, "incidents")
     local = sum(1 for i in items if _origin(i) == "local")
     headline = f"{_plural(len(items), 'drop')}, {len(items) - local:,} from the internet"
-    return _status([], headline, INFO if items else OK)
+    attempts: dict[str, Counter] = {}
+    for item in items:
+        if _from_container(item):
+            attempts.setdefault(_container_name(item), Counter())[_service(item)] += 1
+    notes = []
+    for name, services in sorted(attempts.items(), key=lambda kv: -sum(kv[1].values())):
+        listed = ", ".join(s for s, _ in services.most_common(5))
+        notes.append((BAD, f"Container {_code(name)} tried {_plural(sum(services.values()), 'blocked connection')}: {_cell(listed)}"))
+    return _status(notes, headline, INFO if items else OK)
 
 
 def _incidents(raw: dict) -> str:
@@ -288,8 +312,12 @@ def _incidents(raw: dict) -> str:
             body += _section("Activity by hour", _table(["Hour", ">Drops", "Activity"], [
                 [f"{h}:00", _count(hours[h]), _bar(hours[h], peak, 20)] for h in sorted(hours, reverse=True)[:24]]))
 
-        outside = [g for g in groups if _origin(g) == "internet"]
-        inside = [g for g in groups if _origin(g) == "local"]
+        suspicious = [g for g in groups if _from_container(g)]
+        if suspicious:
+            body = _section("Blocked connections from containers", _group_table(suspicious[:GROUP_LIMIT])) + body
+        rest = [g for g in groups if not _from_container(g)]
+        outside = [g for g in rest if _origin(g) == "internet"]
+        inside = [g for g in rest if _origin(g) == "local"]
         for title, part in (("Flows from the internet", outside), ("Flows from local networks", inside)):
             if part:
                 more = [f"Showing the top {GROUP_LIMIT} of {len(part):,}. All are in `raw.json`.", ""] \
@@ -728,6 +756,10 @@ def _overview(raw: dict, parts: list[str]) -> str:
     ]
     lines += _section("Summary", _table(["", "Area", "Status"], rows))
     lines += _attention(notes)
+    if "firewall" in parts:
+        suspicious = _group_incidents([i for i in _items(raw, "incidents") if _from_container(i)])
+        if suspicious:
+            lines += _section("Blocked connections from containers", _group_table(suspicious[:10]))
     if "host" in parts:
         metrics = _host_metrics(raw.get("host") or {})
         if metrics:

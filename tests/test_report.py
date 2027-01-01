@@ -36,6 +36,14 @@ class ReportTest(unittest.TestCase):
         self.assertIn("TCP 443 (HTTPS)", text)
         self.assertIn("## Activity by hour", text)
 
+    def test_container_attempt_is_alert(self):
+        out = {**drop("2027-01-01 10:00:00", "172.18.0.2", "fwd"), "dport": "22", "owner": "container web"}
+        inbound = {**out, "owner": "destination container web"}
+        text = render_reports({"incidents": {"items": [out]}}, ["firewall"])["overview.md"]
+        self.assertIn("Container `web` tried 1 blocked connection: TCP 22 (SSH)", text)
+        text = render_reports({"incidents": {"items": [inbound]}}, ["firewall"])["overview.md"]
+        self.assertNotIn("tried", text)
+
     def test_problems_reach_overview(self):
         raw = {
             "applyStatus": {"ok": False, "error": "boom"},

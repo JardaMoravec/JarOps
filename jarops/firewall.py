@@ -34,15 +34,28 @@ def mail_ports(fw: dict) -> list:
     return list(forward.get("dockerMailTcp") or [])
 
 
+PRIVATE_NETS = ["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"]
+
+
+def _nets(value) -> list[str]:
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def _match(value) -> str:
+    """One network as is, several as an nftables set."""
+    nets = _nets(value)
+    return nets[0] if len(nets) == 1 else "{ " + ", ".join(nets) + " }"
+
+
 def _addr(host: dict, name: str) -> str:
     if name in host:
-        return str(host[name])
+        return _match(host[name])
     return str(name)
 
 
 def _known_addr(host: dict, name: str) -> str | None:
     if name in host:
-        return str(host[name])
+        return _match(host[name])
     if name in ("dockerNets", "dockerWg", "homeIp", "vpn", "serverIp"):
         return None
     return str(name)
@@ -134,6 +147,10 @@ def generate_firewall(model: dict) -> str:
             )
 
     forward_rules: list[str] = []
+    icmp_rule = "    meta l4proto { icmp, ipv6-icmp } counter accept\n"
+    block_private = bool(fwd.get("blockPrivate")) and not forward_accept
+    if block_private and not host.get("dockerNets"):
+        raise ValueError("firewall.forward.blockPrivate needs host.dockerNets")
     if not forward_accept:
         for rule in fwd.get("internal") or []:
             src = _known_addr(host, rule["from"])
@@ -150,6 +167,20 @@ def generate_firewall(model: dict) -> str:
         for name in ("dockerNets", "vpn", "dockerWg"):
             if name in host:
                 outbound_sources.append(name)
+        if block_private:
+            docker = _addr(host, "dockerNets")
+            # Containers may still use a DNS resolver on the LAN, such as the router.
+            for proto, key in (("udp", "outboundUdp"), ("tcp", "outboundTcp")):
+                if "53" in [str(port) for port in fwd.get(key) or []]:
+                    forward_rules.append(f"    ip saddr {docker} {proto} dport 53 counter accept")
+            private = f"    ip saddr {docker} ip daddr {_match(PRIVATE_NETS)}"
+            forward_rules += [
+                f'{private} limit rate {rate} burst {burst} packets log prefix "nft-drop-fwd: "',
+                f"{private} counter drop",
+                icmp_rule.rstrip(),
+                "",
+            ]
+            icmp_rule = ""
         for source in outbound_sources:
             addr = _addr(host, source)
             forward_rules.append(
@@ -172,7 +203,7 @@ def generate_firewall(model: dict) -> str:
             forward_rules.append(
                 f"    ip saddr {_addr(host, 'dockerNets')} udp dport {fwd['tracerouteUdp']} counter accept"
             )
-        docker_dest = host.get("dockerNets")
+        docker_dest = _addr(host, "dockerNets") if host.get("dockerNets") else ""
         for rule in fwd.get("allow") or []:
             proto = rule["proto"]
             port = rule["port"]
@@ -192,12 +223,14 @@ def generate_firewall(model: dict) -> str:
                 )
         if fwd.get("allow"):
             forward_rules.append("")
-        forward_rules.append(
-            f"    meta nfproto ipv6 udp dport {_ports(fwd.get('outboundUdp'))} counter accept"
-        )
-        forward_rules.append(
-            f"    meta nfproto ipv6 tcp dport {_ports(fwd.get('outboundTcp'))} counter accept"
-        )
+        # These rules match any direction, so strict mode leaves IPv6 forwarding closed.
+        if not block_private:
+            forward_rules.append(
+                f"    meta nfproto ipv6 udp dport {_ports(fwd.get('outboundUdp'))} counter accept"
+            )
+            forward_rules.append(
+                f"    meta nfproto ipv6 tcp dport {_ports(fwd.get('outboundTcp'))} counter accept"
+            )
 
     output_rules: list[str] = []
     if not output_accept:
@@ -222,6 +255,9 @@ def generate_firewall(model: dict) -> str:
     if geo_rules:
         input_body += "\n\n" + "\n".join(geo_rules)
     input_body += f"\n\n    tcp dport {_ports(public_tcp)} counter accept"
+    # After every accept rule, so allowed discovery traffic still passes.
+    if (fw.get("log") or {}).get("ignoreBroadcast") is True:
+        input_body += "\n\n    meta pkttype broadcast counter drop\n    meta pkttype multicast counter drop"
 
     if forward_accept:
         forward_chain = """  chain forward {
@@ -233,8 +269,7 @@ def generate_firewall(model: dict) -> str:
     ct state established,related counter accept
     ct state invalid counter drop
     iif "lo" counter accept
-    meta l4proto {{ icmp, ipv6-icmp }} counter accept
-
+{icmp_rule}
 {chr(10).join(forward_rules)}
 
     limit rate {rate} burst {burst} packets log prefix "nft-drop-fwd: "
@@ -291,16 +326,17 @@ def required_firewall_tokens(model: dict) -> list[str]:
     forward_drop = str(fwd.get("policy") or "drop") != "accept"
     output_drop = str(out.get("policy") or "drop") != "accept"
     if forward_drop or output_drop:
-        if host.get("dockerNets"):
-            tokens.append(host["dockerNets"])
-        if host.get("dockerWg"):
-            tokens.append(host["dockerWg"])
+        for key in ("dockerNets", "dockerWg"):
+            if host.get(key):
+                tokens.extend(_nets(host[key]))
     if forward_drop:
         tokens.append("nft-drop-fwd:")
     if output_drop:
         tokens.extend(["nft-drop-out:", "flags skuid"])
     if public_udp:
         tokens.append(str(public_udp[0]))
+    if (fw.get("log") or {}).get("ignoreBroadcast") is True:
+        tokens.append("meta pkttype broadcast")
     ssh = inp.get("ssh") or {}
     if ssh:
         tokens.append(f"tcp dport {ssh.get('port') or 22}")

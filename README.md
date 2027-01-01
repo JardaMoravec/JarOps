@@ -411,7 +411,9 @@ jarops updates check
 
 **Changes:** VPS
 
-Ask the host API to install available package updates with `apt-get upgrade`.
+Ask the host API to install available package updates with `apt-get upgrade --with-new-pkgs`. New dependencies, such as a new kernel, are installed too. Installed packages are never removed and locally changed config files are kept.
+
+Both update commands report when the server needs a reboot: a newer kernel is installed, `libc6` or CPU microcode was updated after boot, or `/var/run/reboot-required` exists. Reboot the server yourself, for example with `sudo reboot`.
 
 - `--data DIR` — data repository with `host.logsUrl`; default `JAROPS_DATA` or current folder
 - `--url URL` — override `host.logsUrl`
@@ -613,5 +615,7 @@ Each pull creates a new snapshot folder named by local date and time, so earlier
 ```
 
 Open `md/overview.md` in the markdown preview. It rates every area and lists what needs attention. Each report starts with a summary. Repeated firewall drops are grouped, and only the latest 50 events are listed one by one. `raw.json` keeps the complete data for AI analysis.
+
+`host.md` shows the system and kernel version, server time, uptime, load, process count, CPU, memory, disks, temperatures and logged-in users. Free disk space matches `df`. Temperatures come from `/sys/class/hwmon`, including individual CPU cores and NVMe drives. SATA drives appear only with the `drivetemp` kernel module loaded.
 
 Colors: 🟢 ok, 🔵 info, 🟡 warning, 🔴 problem, ⚪ inactive.

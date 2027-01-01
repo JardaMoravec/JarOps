@@ -410,7 +410,9 @@ jarops updates check
 
 **Mění:** VPS
 
-Požádá API hostitele o instalaci dostupných aktualizací přes `apt-get upgrade`.
+Požádá API hostitele o instalaci dostupných aktualizací přes `apt-get upgrade --with-new-pkgs`. Nainstalují se i nové závislosti, například nové jádro. Nainstalované balíčky se nikdy neodstraňují a ručně upravené konfigurační soubory zůstanou zachované.
+
+Oba příkazy pro aktualizace ohlásí, když server potřebuje restart: je nainstalované novější jádro, po startu se aktualizoval `libc6` nebo mikrokód procesoru, případně existuje `/var/run/reboot-required`. Server restartuj sám, třeba příkazem `sudo reboot`.
 
 - `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
 - `--url URL` — přepíše `host.logsUrl`
@@ -612,5 +614,7 @@ Každé stažení vytvoří novou složku podle místního data a času, takže 
 ```
 
 Otevři `md/overview.md` v náhledu markdownu. Ohodnotí každou oblast a vypíše, co vyžaduje pozornost. Každý report začíná souhrnem. Opakované zásahy firewallu jsou seskupené a jednotlivě je vypsaných jen posledních 50 událostí. `raw.json` obsahuje kompletní data pro AI analýzu.
+
+`host.md` ukazuje verzi systému a jádra, čas na serveru, dobu běhu, zátěž, počet procesů, CPU, paměť, disky, teploty a přihlášené uživatele. Volné místo na disku odpovídá příkazu `df`. Teploty se čtou z `/sys/class/hwmon`, včetně jednotlivých jader procesoru a NVMe disků. SATA disky se zobrazí jen se zavedeným modulem jádra `drivetemp`.
 
 Barvy: 🟢 v pořádku, 🔵 informace, 🟡 varování, 🔴 problém, ⚪ neaktivní.

@@ -135,7 +135,7 @@ def updates_remote(
     )
 
 
-def install_updates_remote(base_url: str, data_dir: Path | None = None, timeout: int = 600) -> dict:
+def install_updates_remote(base_url: str, data_dir: Path | None = None, timeout: int = 900) -> dict:
     return _api_request(
         base_url.rstrip("/") + UPDATES_INSTALL_PATH,
         data_dir=data_dir,

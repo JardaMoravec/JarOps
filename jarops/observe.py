@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import platform
 import re
 import socket
 import subprocess
@@ -919,18 +920,56 @@ def cpu_percent() -> float | None:
     return round(100 * (1 - (idle - previous_idle) / delta_total), 1)
 
 
-def memory_pair(text: str, total_key: str, free_key: str) -> dict:
+def _meminfo(text: str) -> dict[str, int]:
     values: dict[str, int] = {}
     for line in text.splitlines():
         key, _, rest = line.partition(":")
         number = rest.strip().split()
         if number and number[0].isdigit():
             values[key] = int(number[0]) * 1024
+    return values
+
+
+def memory_pair(text: str, total_key: str, free_key: str) -> dict:
+    values = _meminfo(text)
     total = values.get(total_key, 0)
     free = values.get(free_key, 0)
     used = max(total - free, 0)
     percent = round(100 * used / total, 1) if total else 0
     return {"total": total, "used": used, "percent": percent}
+
+
+def memory_cached(text: str) -> int:
+    values = _meminfo(text)
+    return sum(values.get(key, 0) for key in ("Buffers", "Cached", "SReclaimable"))
+
+
+def load_os() -> str:
+    fields = {}
+    for line in _read_text("/etc/os-release").splitlines():
+        key, _, value = line.partition("=")
+        fields[key.strip()] = value.strip().strip("\"'")
+    name = fields.get("PRETTY_NAME") or fields.get("NAME") or ""
+    if fields.get("ID") == "debian":
+        # os-release carries only the major version on Debian.
+        point = _read_text("/etc/debian_version").strip()
+        major = fields.get("VERSION_ID", "")
+        if major and re.fullmatch(rf"{re.escape(major)}\.\d+", point):
+            name = re.sub(rf"\b{re.escape(major)}\b", point, name, count=1)
+    return name
+
+
+def load_kernel() -> str:
+    kernel = f"{platform.release()} ({platform.machine()})"
+    build = re.search(r"\bDebian (\S+)", platform.version())
+    return f"{kernel}, Debian {build.group(1)}" if build else kernel
+
+
+def count_processes() -> int:
+    try:
+        return sum(1 for entry in os.listdir("/proc") if entry.isdigit())
+    except OSError:
+        return 0
 
 
 def load_disks() -> list[dict]:
@@ -944,39 +983,94 @@ def load_disks() -> list[dict]:
         try:
             total = int(parts[2])
             used = int(parts[3])
+            free = int(parts[4])
         except ValueError:
             continue
+        # Like df: space reserved for root is not available.
+        usable = used + free
         disks.append(
             {
-                "mount": parts[6],
+                "mount": " ".join(parts[6:]),
                 "fstype": parts[1],
                 "total": total,
                 "used": used,
-                "percent": round(100 * used / total, 1) if total else 0,
+                "free": free,
+                "percent": round(100 * used / usable, 1) if usable else 0,
             }
         )
     return disks
 
 
-def load_temperatures() -> list[dict]:
-    temps = []
-    root = Path("/sys/class/thermal")
-    if not root.is_dir():
-        return temps
-    for zone in sorted(root.glob("thermal_zone*")):
-        raw = _read_text(str(zone / "temp")).strip()
-        if not raw.lstrip("-").isdigit():
+def _natural(path: Path) -> list:
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", path.name)]
+
+
+def _celsius(path: Path) -> float | None:
+    raw = _read_text(str(path)).strip()
+    if not raw.lstrip("-").isdigit():
+        return None
+    milli = int(raw)
+    if milli <= 0 or milli > 150000:
+        return None
+    return round(milli / 1000, 1)
+
+
+def _sensors(chip: Path) -> list[tuple[str, float]]:
+    found = []
+    for sensor in sorted(chip.glob("temp*_input"), key=_natural):
+        value = _celsius(sensor)
+        if value is not None:
+            label = _read_text(str(sensor.with_name(sensor.name.replace("_input", "_label")))).strip()
+            found.append((label, value))
+    return found
+
+
+def load_temperatures(hwmon: Path = Path("/sys/class/hwmon"),
+                      thermal: Path = Path("/sys/class/thermal")) -> list[dict]:
+    cpu, drives, other = [], [], []
+    seen = set()
+    chips = [(chip, _read_text(str(chip / "name")).strip() or chip.name)
+             for chip in sorted(hwmon.glob("hwmon*"), key=_natural)]
+    counts = Counter(name for _, name in chips)
+    index: Counter = Counter()
+    for chip, name in chips:
+        sensors = _sensors(chip)
+        if not sensors:
             continue
-        milli = int(raw)
-        if milli <= 0 or milli > 150000:
+        seen.add(name)
+        index[name] += 1
+        suffix = f" {index[name]}" if counts[name] > 1 else ""
+        device = chip / "device"
+        if name == "nvme":
+            # temp1 is the composite value; the other sensors are vendor specific.
+            model = _read_text(str(device / "model")).strip()
+            label = f"Drive {device.resolve().name}" + (f" ({model})" if model else "")
+            drives.append({"name": label, "celsius": sensors[0][1], "kind": "nvme"})
+        elif name == "drivetemp":
+            blocks = sorted((device / "block").glob("*"))
+            model = _read_text(str(device / "model")).strip()
+            label = f"Drive {blocks[0].name if blocks else chip.name}" + (f" ({model})" if model else "")
+            drives.append({"name": label, "celsius": sensors[0][1], "kind": "drive"})
+        elif name in {"coretemp", "k10temp", "zenpower", "cpu_thermal"}:
+            for label, value in sensors:
+                if label.lower().startswith("package"):
+                    text = f"CPU{suffix} package"
+                elif label.lower().startswith("core"):
+                    text = f"CPU{suffix} {label.lower()}"
+                else:
+                    text = f"CPU{suffix} {label}".strip()
+                cpu.append({"name": text, "celsius": value, "kind": "cpu"})
+        else:
+            for label, value in sensors:
+                other.append({"name": f"{name}{suffix} {label}".strip(), "celsius": value, "kind": "other"})
+    for zone in sorted(thermal.glob("thermal_zone*"), key=_natural):
+        value = _celsius(zone / "temp")
+        name = _read_text(str(zone / "type")).strip() or zone.name
+        if value is None or name in seen or (name == "x86_pkg_temp" and cpu):
             continue
-        temps.append(
-            {
-                "name": _read_text(str(zone / "type")).strip() or zone.name,
-                "celsius": round(milli / 1000, 1),
-            }
-        )
-    return temps
+        other.append({"name": name, "celsius": value, "kind": "other"})
+    drives.sort(key=lambda item: _natural(Path(item["name"])))
+    return cpu + drives + other
 
 
 def load_gpus() -> list[dict]:
@@ -1034,12 +1128,16 @@ def load_host() -> dict:
         "available": True,
         "error": "",
         "hostname": socket.gethostname() or "server",
+        "os": load_os(),
+        "kernel": load_kernel(),
+        "time": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z"),
         "uptime": uptime,
+        "processes": count_processes(),
         "cpu_model": model or "CPU",
         "cpu_count": cpu_count or 1,
         "cpu_percent": cpu_percent(),
         "load": load or ["—", "—", "—"],
-        "memory": memory_pair(meminfo, "MemTotal", "MemAvailable"),
+        "memory": {**memory_pair(meminfo, "MemTotal", "MemAvailable"), "cached": memory_cached(meminfo)},
         "swap": memory_pair(meminfo, "SwapTotal", "SwapFree"),
         "disks": load_disks(),
         "temperatures": load_temperatures(),
@@ -1052,17 +1150,27 @@ def demo_host() -> dict:
         "available": True,
         "error": "",
         "hostname": "example",
+        "os": "Debian GNU/Linux 12.15 (bookworm)",
+        "kernel": "6.1.0-61-amd64 (x86_64)",
+        "time": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z"),
         "uptime": "18 d 6 h 12 min",
+        "processes": 142,
         "cpu_model": "AMD EPYC",
         "cpu_count": 2,
         "cpu_percent": 18.4,
         "load": ["0.42", "0.31", "0.28"],
-        "memory": {"total": 2 * 1024**3, "used": int(1.2 * 1024**3), "percent": 60.0},
+        "memory": {"total": 2 * 1024**3, "used": int(1.2 * 1024**3), "percent": 60.0,
+                   "cached": int(0.5 * 1024**3)},
         "swap": {"total": 1024**3, "used": int(0.05 * 1024**3), "percent": 5.0},
         "disks": [
-            {"mount": "/", "fstype": "ext4", "total": 40 * 1024**3, "used": 16 * 1024**3, "percent": 40.0}
+            {"mount": "/", "fstype": "ext4", "total": 40 * 1024**3, "used": 16 * 1024**3, "free": 22 * 1024**3,
+             "percent": 42.1}
         ],
-        "temperatures": [],
+        "temperatures": [
+            {"name": "CPU package", "celsius": 52.0, "kind": "cpu"},
+            {"name": "CPU core 0", "celsius": 51.0, "kind": "cpu"},
+            {"name": "Drive nvme0", "celsius": 41.9, "kind": "nvme"},
+        ],
         "gpus": [],
     }
 

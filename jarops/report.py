@@ -464,12 +464,27 @@ def _host_metrics(host: dict) -> list[tuple]:
     for label, key in (("Memory", "memory"), ("Swap", "swap")):
         block = host.get(key) or {}
         if _num(block.get("total")):
-            metrics.append((label, _level(block.get("percent")), _usage(block.get("percent")),
-                            f"{_bytes(block.get('used'))} of {_bytes(block.get('total'))}"))
+            detail = f"{_bytes(block.get('used'))} of {_bytes(block.get('total'))}"
+            if _num(block.get("cached")):
+                detail += f", {_bytes(block['cached'])} cached"
+            metrics.append((label, _level(block.get("percent")), _usage(block.get("percent")), detail))
     for disk in host.get("disks") or []:
         metrics.append((f"Disk {disk.get('mount')}", _level(disk.get("percent")), _usage(disk.get("percent")),
                         f"{_bytes(disk.get('used'))} of {_bytes(disk.get('total'))}"))
     return metrics
+
+
+TEMP_LIMITS = {"nvme": (70, 80), "drive": (55, 65)}
+
+
+def _temp_level(temp: dict) -> str:
+    return _level(temp.get("celsius"), *TEMP_LIMITS.get(temp.get("kind"), (75, 90)))
+
+
+def _disk_free(disk: dict):
+    if _num(disk.get("free")) is not None:
+        return disk["free"]
+    return (_num(disk.get("total")) or 0) - (_num(disk.get("used")) or 0)
 
 
 def _host_status(raw: dict) -> tuple:
@@ -478,8 +493,13 @@ def _host_status(raw: dict) -> tuple:
         return _status([(WARN, f"Host status is unavailable: {_cell(host.get('error'))}")], "Host unavailable")
     notes = [(level, f"{_cell(label)} is at {value} ({_cell(detail)})")
              for label, level, value, detail in _host_metrics(host) if level in (WARN, BAD)]
-    for temp in host.get("temperatures") or []:
-        level = _level(temp.get("celsius"), 75, 90)
+    temps = host.get("temperatures") or []
+    cores = [t for t in temps if t.get("kind") == "cpu"]
+    hottest = max(cores, key=lambda t: _num(t.get("celsius")) or 0, default=None)
+    for temp in temps:
+        if temp.get("kind") == "cpu" and temp is not hottest:
+            continue  # one alert covers all cores
+        level = _temp_level(temp)
         if level in (WARN, BAD):
             notes.append((level, f"Temperature {_cell(temp.get('name'))} is {_cell(temp.get('celsius'))} °C"))
     memory = (host.get("memory") or {}).get("percent", "-")
@@ -491,14 +511,20 @@ def _host(raw: dict) -> str:
     metrics = _host_metrics(host)
     facts = [
         ["Hostname", _bold(host.get("hostname") or "-")],
+        *[[label, host[key]] for label, key in
+          (("System", "os"), ("Kernel", "kernel"), ("Server time", "time")) if host.get(key)],
         ["Uptime", host.get("uptime")],
         ["Load (1, 5, 15 min)", " / ".join(str(v) for v in host.get("load") or [])],
+        *([["Processes", _count(host["processes"])]] if host.get("processes") else []),
     ] + [[label, Md(f"{value} · {_cell(detail)}")] for label, _, value, detail in metrics if not label.startswith("Disk ")]
+    if raw.get("updates"):
+        level, headline, _ = _updates_status(raw)
+        facts.append(["Updates", Md(f"{level} [{_cell(headline)}](updates.md)")])
     disks = [[_bold(d.get("mount")), d.get("fstype"), _usage(d.get("percent")), _bytes(d.get("used")),
-              _bytes((_num(d.get("total")) or 0) - (_num(d.get("used")) or 0)), _bytes(d.get("total"))]
+              _bytes(_disk_free(d)), _bytes(d.get("total"))]
              for d in host.get("disks") or []]
     body = _section("Disks", _table(["Mount", "Type", "Usage", ">Used", ">Free", ">Total"], disks, "No disks."))
-    temps = [[t.get("name"), _badge(_level(t.get("celsius"), 75, 90), f"{t.get('celsius')} °C")]
+    temps = [[t.get("name"), _badge(_temp_level(t), f"{t.get('celsius')} °C")]
              for t in host.get("temperatures") or []]
     if temps:
         body += _section("Temperatures", _table(["Sensor", "Temperature"], temps))
@@ -621,7 +647,8 @@ def _updates_status(raw: dict) -> tuple:
     if security:
         notes.append((WARN, f"{_plural(security, 'security update')} available."))
     if payload.get("rebootRequired"):
-        notes.append((WARN, "The server needs a reboot."))
+        why = "; ".join(_cell(r) for r in payload.get("rebootReasons") or [])
+        notes.append((WARN, f"The server needs a reboot: {why}." if why else "The server needs a reboot."))
     if not packages:
         return _status(notes, "System is up to date")
     return _status(notes, f"{_plural(len(packages), 'update')}, {security} security", INFO)

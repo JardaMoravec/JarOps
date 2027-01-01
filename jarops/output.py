@@ -81,6 +81,8 @@ def _packages(out: Out, packages: list[dict]) -> None:
 def _reboot(out: Out, result: dict) -> None:
     if result.get("rebootRequired"):
         out.add("", out.c("! The server needs a reboot to finish the updates.", "yellow"))
+        for reason in result.get("rebootReasons") or []:
+            out.add(f"  {reason}")
 
 
 def _updates_check(out: Out, result: dict) -> None:
@@ -117,8 +119,8 @@ def _updates_install(out: Out, result: dict) -> None:
     if remaining:
         out.add("", out.c(f"Not installed ({len(remaining)}):", "yellow"))
         _packages(out, remaining)
-        out.add("", "apt-get upgrade skips updates that need new packages, such as a new kernel.",
-                f"Install them on the server with: {out.c('sudo apt upgrade', 'bold')}")
+        out.add("", "These updates are on hold or would remove other packages.",
+                f"Review them on the server with: {out.c('sudo apt full-upgrade', 'bold')}")
     _reboot(out, result)
 
 

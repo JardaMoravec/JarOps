@@ -152,6 +152,7 @@ def api_site_from_logs_url(host: dict, sites: list[dict]) -> dict | None:
         "http11": True,
         "forwarded": False,
         "listenIpv6": True,
+        "proxyReadTimeout": 900,  # installing updates can take minutes
         "api": True,
     }
 

@@ -28,6 +28,7 @@ from jarops.logs import pull_logs
 from jarops.model import HOST_FILE, load_host, resolve_data_dir
 from jarops.nginx import generate_nginx, write_generated
 from jarops.syncthing import disable_stun
+from jarops.version import check_version, upgrade_command, version_text
 
 
 def run() -> None:
@@ -36,7 +37,10 @@ def run() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarops", description="Host firewall, nginx and log tool")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--version", action="store_true", help="Show the installed version and commit")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("version", help="Check whether a newer jarops is available on GitHub")
 
     init_cmd = sub.add_parser("init", help="Create a local data repository, or prepare the Linux server")
     init_cmd.add_argument("--data", default=".", help="Target data repository, default current folder")
@@ -115,7 +119,14 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
+    if args.version:
+        print(version_text())
+        return 0
+    if not args.command:
+        parser.error("the following arguments are required: command")
     try:
+        if args.command == "version":
+            return _version()
         if args.command == "init":
             if args.host:
                 return _init_host(Path(args.dir), args.url, args.token, args.labels)
@@ -150,17 +161,37 @@ def main(argv: list[str] | None = None) -> int:
     return 1
 
 
+def _version() -> int:
+    result = check_version()
+    status = result["status"]
+    latest = version_text({"version": result["latestVersion"] or "?", "commit": result["latestCommit"]})
+    print(f"installed: {version_text(result)}")
+    print(f"latest:    {latest}")
+    messages = {
+        "current": "jarops is up to date",
+        "outdated": "A newer jarops is available",
+        "newer": "The installed commit is newer than main on GitHub",
+        "diverged": "The installed commit has diverged from main on GitHub",
+        "unpublished": "The installed commit is not on GitHub",
+        "unknown": "Cannot tell which commit is installed",
+    }
+    print(messages[status])
+    if status in ("outdated", "diverged", "unknown"):
+        if result["source"] == "checkout":
+            print("Update this checkout with: git pull")
+        else:
+            print(f"Update with: {upgrade_command()}")
+    return 1 if status == "unknown" else 0
+
+
 def _init_host(host_dir: Path, url: str, token: str, labels: str) -> int:
     result = init_host(host_dir, url=url, token=token, labels=labels)
     print(f"initialized host {result['host']}")
-    print(f"scripts: {result['scripts']}")
-    print(f"data: {result['data']}")
+    print(f"data: {result['data']} (filled by apply)")
     print(f"runner user: {result['user']}")
-    print("wrote:")
-    for item in result["written"]:
-        print(f"- {item}")
     if result["runner"]:
         print(f"runner: installed with labels {result['labels']}")
+        print("Next: push to main or run the workflow in GitHub Actions.")
     else:
         print("runner: skipped; rerun with --url and --token to install it")
     return 0

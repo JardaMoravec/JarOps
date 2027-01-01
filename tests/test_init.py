@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from jarops.check import check_model
 from jarops.firewall import generate_firewall
-from jarops.host import bundled_script_names, resolve_runner_labels, write_host_tree
+from jarops.host import resolve_runner_labels
 from jarops.init import init_data
 from jarops.model import load_host
 from jarops.nginx import generate_nginx
@@ -41,15 +41,13 @@ class InitDemoTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 init_data(root)
 
-    def test_host_init_writes_scripts_and_data_dirs(self):
+    def test_workflow_only_calls_apply_wrapper(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp) / "jarops-host"
-            result = write_host_tree(root)
-            self.assertTrue((root / "scripts" / "install-sudoers.sh").is_file())
-            self.assertTrue((root / "scripts" / "jarops-apply.sh").is_file())
-            self.assertTrue((root / "data" / "config" / "sites").is_dir())
-            self.assertIn("install-runner.sh", bundled_script_names())
-            self.assertEqual(result["data"], str(root.resolve() / "data"))
+            root = Path(tmp)
+            init_data(root)
+            workflow = (root / ".github" / "workflows" / "apply.yml").read_text(encoding="utf-8")
+            sudo_lines = [line.strip() for line in workflow.splitlines() if "sudo" in line]
+            self.assertEqual(sudo_lines, ['run: sudo /usr/local/sbin/jarops-apply "$GITHUB_WORKSPACE"'])
 
     def test_runner_labels_come_from_host_name(self):
         with TemporaryDirectory() as tmp:

@@ -57,12 +57,6 @@ jobs:
       - name: Checkout data
         uses: actions/checkout@v4
 
-      - name: Install jarops
-        run: sudo python3 -m pip install -r requirements.txt
-
-      - name: Check generated config
-        run: python3 -m jarops check --data .
-
       - name: Apply on this host
         run: sudo /usr/local/sbin/jarops-apply "$GITHUB_WORKSPACE"
 """,

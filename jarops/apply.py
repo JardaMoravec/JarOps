@@ -11,8 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from jarops.audit import log_event
+from jarops.certbot import install_reload_hook, migrate_renewals
 from jarops.firewall import generate_firewall
 from jarops.geo import refresh_geo
+from jarops.host import APPLY_WRAPPER, ensure_api, host_data_dir, install_apply_wrapper, store_host_data
 from jarops.nginx import generate_nginx, render_acme_bootstrap
 
 APPLY_LOG = Path("/var/lib/jarops/last-apply.json")
@@ -64,13 +66,9 @@ def apply_model(model: dict, data_dir: Path) -> dict:
         _ensure_letsencrypt_ssl_params()
         _install_host_nginx(generated)
         _nginx_test_and_reload()
-        refresh_geo(model, data_dir)
+        stored = host_data_dir()
+        refresh_geo(model, stored)
         _apply_firewall(generate_firewall(model), backup)
-        result["ok"] = True
-        result["finished"] = datetime.now(timezone.utc).isoformat()
-        _write_status(result)
-        log_event("apply", ok=True, source="cli", target=str(data_dir))
-        return result
     except Exception as exc:
         result["error"] = str(exc)
         result["finished"] = datetime.now(timezone.utc).isoformat()
@@ -82,6 +80,26 @@ def apply_model(model: dict, data_dir: Path) -> dict:
         _write_status(result)
         log_event("apply", ok=False, source="cli", target=str(data_dir), detail=str(exc))
         raise
+
+    # nginx and the firewall are live now, so a later error must not roll back nginx alone.
+    try:
+        stored = store_host_data(data_dir, stored)
+        if APPLY_WRAPPER.is_file():
+            install_apply_wrapper()
+        result["certbot"] = {"hook": str(install_reload_hook()), **migrate_renewals(model)}
+        result["api"] = ensure_api(stored)
+    except Exception as exc:
+        result["error"] = f"nginx and firewall applied, but host setup failed: {exc}"
+        result["finished"] = datetime.now(timezone.utc).isoformat()
+        _write_status(result)
+        log_event("apply", ok=False, source="cli", target=str(data_dir), detail=result["error"])
+        raise RuntimeError(result["error"]) from exc
+
+    result["ok"] = True
+    result["finished"] = datetime.now(timezone.utc).isoformat()
+    _write_status(result)
+    log_event("apply", ok=True, source="cli", target=str(data_dir))
+    return result
 
 
 def _backup_tree(source: Path, dest: Path) -> None:

@@ -9,10 +9,10 @@ import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from jarops.audit import log_event, read_events
+from jarops.errors import MISSING_TOKEN, NETWORK_ERRORS, api_error
 from jarops.model import load_host
 from jarops.observe import (
     collect,
@@ -154,9 +154,7 @@ def _api_request(
 ) -> dict:
     token = load_client_token(data_dir)
     if not token:
-        raise RuntimeError(
-            "API token missing. Set JAROPS_API_TOKEN or write .jarops/api.token"
-        )
+        raise RuntimeError(MISSING_TOKEN)
     body = None if payload is None else json.dumps(payload).encode("utf-8")
     headers = {
         "Accept": "application/json",
@@ -169,16 +167,8 @@ def _api_request(
     try:
         with urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        try:
-            parsed = json.loads(detail)
-            message = parsed.get("error") or detail
-        except json.JSONDecodeError:
-            message = detail or f"HTTP {exc.code}"
-        raise RuntimeError(f"{url} returned HTTP {exc.code}: {message}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"{url} failed: {exc.reason}") from exc
+    except NETWORK_ERRORS as exc:
+        raise api_error(url, exc) from exc
 
 
 class ApiHandler(BaseHTTPRequestHandler):

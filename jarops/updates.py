@@ -94,6 +94,7 @@ def _apt_env() -> dict[str, str]:
     env = os.environ.copy()
     env["DEBIAN_FRONTEND"] = "noninteractive"
     env["APT_LISTCHANGES_FRONTEND"] = "none"
+    env["LC_ALL"] = "C"  # the parser expects the English "upgradable from"
     return env
 
 

@@ -96,6 +96,10 @@ jarops/check.py         validate generated nginx and firewall
 jarops/apply.py         write host nginx, reload nginx, load the firewall
 jarops/audit.py         append mutating host commands to the VPS audit log
 jarops/logs.py          download API data from host.logsUrl
+jarops/output.py        readable terminal output
+jarops/errors.py        short API error messages with advice
+jarops/report.py        render markdown reports from downloaded data
+jarops/version.py       show the installed version and check for updates
 jarops/certbot.py       Certbot renewal hook and webroot migration
 tests/                  package tests
 .github/workflows/      tests on push
@@ -228,7 +232,7 @@ The first VPS install is a separate one-time step below. The server later update
 
 ## Commands
 
-Run data commands from the data repository. `--data DIR` is optional. If it is omitted, `jarops` uses `JAROPS_DATA`, then the current folder with `config/host.yaml`. `jarops --help` and `jarops COMMAND --help` print the same parameters.
+Run data commands from the data repository. `--data DIR` is optional. If it is omitted, `jarops` uses `JAROPS_DATA`, then the current folder with `config/host.yaml`. `jarops --help` and `jarops COMMAND --help` print the same parameters. `apply`, `geo-update`, `service`, `updates`, `logs pull` and `syncthing` print a readable summary; add `--json` for the raw result.
 
 Each command starts with **Changes:**
 - **nothing** — reads or prints only
@@ -424,7 +428,7 @@ Download API data to a local folder. Sends only GET requests with the API token.
 
 - `--data DIR` — data repository with `host.logsUrl`; default `JAROPS_DATA` or current folder
 - `--url URL` — override `host.logsUrl`
-- `--out DIR` — output folder, default `.server-state`
+- `--out DIR` — root folder for dated snapshots, default `.server-state`
 - `--only PART` — download only selected parts; repeat or use a comma list. Parts: `firewall`, `nginx`, `containers`, `host`, `updates`, `commands`, `apply`
 
 ```bash
@@ -462,7 +466,7 @@ flowchart TB
 3. Optionally run `jarops generate --out .generated`.
 4. Commit the data. Commit `jarops` only when the tool itself changes.
 5. Push the data repository. Its GitHub workflow applies the change on the server.
-6. From the data repository run `jarops logs pull` and open `.server-state/overview.md` in the IDE. Give `raw.json` to AI when you want a full analysis.
+6. From the data repository run `jarops logs pull` and open `.server-state/DATE/TIME/md/overview.md` in the IDE. Give `raw.json` to AI when you want a full analysis.
 
 ## Deploy workflow
 
@@ -589,17 +593,25 @@ jarops logs pull
 
 `jarops logs pull --only firewall` downloads only firewall rules and incidents.
 
-A full pull creates:
+Each pull creates a new snapshot folder named by local date and time, so earlier pulls are kept:
 
-- `raw.json` — complete raw dump for AI analysis
-- `overview.md` — human start page
-- `incidents.md`
-- `firewall.md`
-- `containers.md`
-- `host.md`
-- `nginx.md`
-- `updates.md`
-- `commands.md`
-- `report.md` — same content as `overview.md`
+```text
+.server-state/
+  2027-01-01/
+    21-30-47/
+      raw.json
+      md/
+        overview.md
+        apply.md
+        host.md
+        containers.md
+        nginx.md
+        firewall.md
+        incidents.md
+        updates.md
+        commands.md
+```
 
-Open the markdown files in the IDE. Use `raw.json` when you want AI to inspect the unfiltered API data.
+Open `md/overview.md` in the markdown preview. It rates every area and lists what needs attention. Each report starts with a summary. Repeated firewall drops are grouped, and only the latest 50 events are listed one by one. `raw.json` keeps the complete data for AI analysis.
+
+Colors: 🟢 ok, 🔵 info, 🟡 warning, 🔴 problem, ⚪ inactive.

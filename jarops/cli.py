@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
@@ -27,6 +26,7 @@ from jarops.init import init_data
 from jarops.logs import pull_logs
 from jarops.model import HOST_FILE, load_host, resolve_data_dir
 from jarops.nginx import generate_nginx, write_generated
+from jarops.output import progress, show, show_error
 from jarops.syncthing import disable_stun
 from jarops.version import check_version, upgrade_command, version_text
 
@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     pull = logs_sub.add_parser("pull", help="Download logs to a local folder")
     _add_data_arg(pull, extra="with host.logsUrl")
     pull.add_argument("--url", default="", help="Override host.logsUrl")
-    pull.add_argument("--out", default=".server-state", help="Output folder for raw.json and markdown reports")
+    pull.add_argument("--out", default=".server-state", help="Root folder for dated snapshots with raw.json and md/ reports")
     pull.add_argument(
         "--only",
         action="append",
@@ -118,7 +118,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Download only selected parts: firewall, nginx, containers, host, updates, commands, apply",
     )
 
+    for cmd in (apply_cmd, geo_cmd, stun, updates_check, updates_install, pull, *service_sub.choices.values()):
+        cmd.add_argument("--json", action="store_true", help="Print the raw result as JSON")
+
     args = parser.parse_args(argv)
+    as_json = getattr(args, "json", False)
     if args.version:
         print(version_text())
         return 0
@@ -138,25 +142,25 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "generate":
             return _generate(resolve_data_dir(args.data), Path(args.out))
         if args.command == "apply":
-            return _apply(resolve_data_dir(args.data))
+            return _apply(resolve_data_dir(args.data), as_json)
         if args.command == "geo-update":
-            return _geo_update(resolve_data_dir(args.data))
+            return _geo_update(resolve_data_dir(args.data), as_json)
         if args.command == "api" and args.api_command == "serve":
             return _api_serve(args)
         if args.command == "api" and args.api_command == "token":
             return _api_token(Path(args.file))
         if args.command == "syncthing" and args.syncthing_command == "disable-stun":
-            return _syncthing_disable_stun([Path(item) for item in args.config])
+            return _syncthing_disable_stun([Path(item) for item in args.config], as_json)
         if args.command == "service" and args.service_command in ("start", "stop", "restart"):
-            return _service_control(resolve_data_dir(args.data), args.service_command, args.name, args.url)
+            return _service_control(resolve_data_dir(args.data), args.service_command, args.name, args.url, as_json)
         if args.command == "updates" and args.updates_command == "check":
-            return _updates_check(resolve_data_dir(args.data), args.url, refresh=not args.no_refresh)
+            return _updates_check(resolve_data_dir(args.data), args.url, refresh=not args.no_refresh, as_json=as_json)
         if args.command == "updates" and args.updates_command == "install":
-            return _updates_install(resolve_data_dir(args.data), args.url)
+            return _updates_install(resolve_data_dir(args.data), args.url, as_json)
         if args.command == "logs" and args.logs_command == "pull":
-            return _logs(resolve_data_dir(args.data), args.url, Path(args.out), args.only)
+            return _logs(resolve_data_dir(args.data), args.url, Path(args.out), args.only, as_json)
     except Exception as exc:
-        print(str(exc), file=sys.stderr)
+        show_error(exc)
         return 1
     return 1
 
@@ -165,8 +169,6 @@ def _version() -> int:
     result = check_version()
     status = result["status"]
     latest = version_text({"version": result["latestVersion"] or "?", "commit": result["latestCommit"]})
-    print(f"installed: {version_text(result)}")
-    print(f"latest:    {latest}")
     messages = {
         "current": "jarops is up to date",
         "outdated": "A newer jarops is available",
@@ -175,58 +177,31 @@ def _version() -> int:
         "unpublished": "The installed commit is not on GitHub",
         "unknown": "Cannot tell which commit is installed",
     }
-    print(messages[status])
+    update = ""
     if status in ("outdated", "diverged", "unknown"):
-        if result["source"] == "checkout":
-            print("Update this checkout with: git pull")
-        else:
-            print(f"Update with: {upgrade_command()}")
+        update = "git pull" if result["source"] == "checkout" else upgrade_command()
+    show("version", {"status": status, "message": messages[status], "installed": version_text(result),
+                     "latest": latest, "update": update})
     return 1 if status == "unknown" else 0
 
 
 def _init_host(host_dir: Path, url: str, token: str, labels: str) -> int:
-    result = init_host(host_dir, url=url, token=token, labels=labels)
-    print(f"initialized host {result['host']}")
-    print(f"config: {result['config']} (filled by apply)")
-    print(f"runner user: {result['user']}")
-    if result["runner"]:
-        print(f"runner: installed with labels {result['labels']}")
-        print("Next: push to main or run the workflow in GitHub Actions.")
-    else:
-        print("runner: skipped; rerun with --url and --token to install it")
+    show("init host", init_host(host_dir, url=url, token=token, labels=labels))
     return 0
 
 
 def _init(data_dir: Path, force: bool) -> int:
     result = init_data(data_dir, force=force)
-    print(f"initialized {result['data']}")
-    print("sites: " + ", ".join(result["sites"]))
-    if result["written"]:
-        print("wrote:")
-        for item in result["written"]:
-            print(f"- {item}")
-    if result["check"]:
-        print("CHECK FAILED")
-        for item in result["check"]:
-            print(f"- {item}")
-        return 1
-    print("CHECK OK")
-    return 0
+    show("init", result)
+    return 1 if result["check"] else 0
 
 
 def _check(data_dir: Path) -> int:
     model = load_host(data_dir)
     problems = check_model(model)
     generated = generate_nginx(model)
-    print(f"sites: {len(model['sites'])}")
-    print(f"generated files: {len(generated)}")
-    if problems:
-        print("CHECK FAILED")
-        for item in problems:
-            print(f"- {item}")
-        return 1
-    print("CHECK OK")
-    return 0
+    show("check", {"problems": problems, "sites": len(model["sites"]), "files": len(generated)})
+    return 1 if problems else 0
 
 
 def _generate(data_dir: Path, out_dir: Path) -> int:
@@ -234,24 +209,22 @@ def _generate(data_dir: Path, out_dir: Path) -> int:
     files = generate_nginx(model)
     files["firewall/nftables.conf"] = generate_firewall(model)
     write_generated(files, out_dir)
-    print(f"wrote {len(files)} files to {out_dir}")
+    show("generate", {"files": len(files), "dir": out_dir})
     return 0
 
 
-def _apply(data_dir: Path) -> int:
+def _apply(data_dir: Path, as_json: bool = False) -> int:
     model = load_host(data_dir)
     problems = check_model(model)
     if problems:
-        print("CHECK FAILED, apply aborted", file=sys.stderr)
-        for item in problems:
-            print(f"- {item}", file=sys.stderr)
+        show("check", {"problems": problems, "title": "Check failed, apply aborted"}, error=True)
         return 1
     result = apply_model(model, data_dir.resolve())
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    show("apply", result, as_json)
     return 0
 
 
-def _geo_update(data_dir: Path) -> int:
+def _geo_update(data_dir: Path, as_json: bool = False) -> int:
     model = load_host(data_dir)
     try:
         result = refresh_geo(model, data_dir.resolve())
@@ -259,7 +232,7 @@ def _geo_update(data_dir: Path) -> int:
         log_event("geo-update", ok=False, source="cli", target=str(data_dir), detail=str(exc))
         raise
     log_event("geo-update", ok=True, source="cli", target=str(data_dir))
-    print(json.dumps(result, ensure_ascii=False))
+    show("geo-update", result, as_json)
     return 0
 
 
@@ -300,51 +273,52 @@ def _api_token(path: Path) -> int:
         raise
     if not existed:
         log_event("api token", ok=True, source="cli", target=str(path))
-    print(str(path))
-    if token:
-        print("token ready")
+    show("token", {"path": path, "existed": existed})
     return 0
 
 
-def _syncthing_disable_stun(configs: list[Path]) -> int:
+def _syncthing_disable_stun(configs: list[Path], as_json: bool = False) -> int:
     try:
         result = disable_stun(configs or None)
     except Exception as exc:
         log_event("syncthing disable-stun", ok=False, source="cli", detail=str(exc))
         raise
     log_event("syncthing disable-stun", ok=True, source="cli")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    show("stun", result, as_json)
     return 0
 
 
-def _service_control(data_dir: Path, action: str, name: str, url: str) -> int:
+def _service_control(data_dir: Path, action: str, name: str, url: str, as_json: bool = False) -> int:
     if not url:
         url = str(load_host(data_dir)["host"]["logsUrl"])
     result = service_remote(url, action, name, data_dir=data_dir.resolve())
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    show("service", result, as_json)
     return 0
 
 
-def _updates_check(data_dir: Path, url: str, refresh: bool) -> int:
+def _updates_check(data_dir: Path, url: str, refresh: bool, as_json: bool = False) -> int:
     if not url:
         url = str(load_host(data_dir)["host"]["logsUrl"])
+    progress("Checking for updates...", as_json)
     result = updates_remote(url, data_dir=data_dir.resolve(), refresh=refresh)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    show("updates check", result, as_json)
     return 0
 
 
-def _updates_install(data_dir: Path, url: str) -> int:
+def _updates_install(data_dir: Path, url: str, as_json: bool = False) -> int:
     if not url:
         url = str(load_host(data_dir)["host"]["logsUrl"])
+    progress("Installing updates, this can take a few minutes...", as_json)
     result = install_updates_remote(url, data_dir=data_dir.resolve())
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    show("updates install", result, as_json)
     return 0
 
 
-def _logs(data_dir: Path, url: str, out_dir: Path, only: list[str]) -> int:
+def _logs(data_dir: Path, url: str, out_dir: Path, only: list[str], as_json: bool = False) -> int:
     if not url:
         url = str(load_host(data_dir)["host"]["logsUrl"])
+    progress("Downloading logs...", as_json)
     fetched = pull_logs(url, out_dir, data_dir=data_dir.resolve(), only=only)
-    print(f"saved {', '.join(fetched)} to {out_dir}")
+    show("logs", {**fetched, "dir": str(fetched["dir"])} if as_json else fetched, as_json)
     return 0
 

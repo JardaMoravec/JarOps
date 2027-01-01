@@ -165,32 +165,36 @@ class ApiHostTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             out = Path(tmp)
             fetched = pull_logs(self.base, out, data_dir=out)
+            out = fetched["dir"]
+            fetched = fetched["files"]
             self.assertIn("raw.json", fetched)
-            self.assertIn("overview.md", fetched)
+            self.assertIn("md/overview.md", fetched)
             self.assertTrue((out / "raw.json").is_file())
-            self.assertTrue((out / "incidents.md").is_file())
-            self.assertTrue((out / "containers.md").is_file())
-            self.assertTrue((out / "host.md").is_file())
-            self.assertTrue((out / "updates.md").is_file())
-            self.assertTrue((out / "commands.md").is_file())
+            self.assertTrue((out / "md/incidents.md").is_file())
+            self.assertTrue((out / "md/containers.md").is_file())
+            self.assertTrue((out / "md/host.md").is_file())
+            self.assertTrue((out / "md/updates.md").is_file())
+            self.assertTrue((out / "md/commands.md").is_file())
             raw = json.loads((out / "raw.json").read_text(encoding="utf-8"))
             self.assertEqual(raw["summary"]["source"], "demo")
             self.assertGreater(len(raw["incidents"]["items"]), 100)
-            overview = (out / "overview.md").read_text(encoding="utf-8")
+            overview = (out / "md/overview.md").read_text(encoding="utf-8")
             self.assertIn("[Containers](containers.md)", overview)
-            self.assertIn("| Time | Kind |", (out / "incidents.md").read_text(encoding="utf-8"))
+            self.assertIn("| Time | Kind |", (out / "md/incidents.md").read_text(encoding="utf-8"))
 
     def test_logs_pull_only_firewall(self):
         os.environ["JAROPS_API_TOKEN"] = "test-token"
         with TemporaryDirectory() as tmp:
             out = Path(tmp)
             fetched = pull_logs(self.base, out, data_dir=out, only=["firewall"])
-            self.assertIn("firewall.md", fetched)
-            self.assertIn("incidents.md", fetched)
-            self.assertNotIn("nginx.md", fetched)
-            self.assertTrue((out / "firewall.md").is_file())
-            self.assertTrue((out / "incidents.md").is_file())
-            self.assertFalse((out / "nginx.md").exists())
+            out = fetched["dir"]
+            fetched = fetched["files"]
+            self.assertIn("md/firewall.md", fetched)
+            self.assertIn("md/incidents.md", fetched)
+            self.assertNotIn("md/nginx.md", fetched)
+            self.assertTrue((out / "md/firewall.md").is_file())
+            self.assertTrue((out / "md/incidents.md").is_file())
+            self.assertFalse((out / "md/nginx.md").exists())
             raw = json.loads((out / "raw.json").read_text(encoding="utf-8"))
             self.assertEqual(raw["parts"], ["firewall"])
             self.assertIn("summary", raw)

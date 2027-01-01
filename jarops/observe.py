@@ -1168,14 +1168,16 @@ def load_nginx_logs(limit: int = 400) -> dict:
                 '203.0.113.20 - - [30/Dec/2026:21:00:01 +0100] "GET /api/summary HTTP/1.1" 200 120',
             ],
         }
-    lines: list[str] = []
-    for path in (Path("/var/log/nginx/error.log"), Path("/var/log/nginx/access.log")):
+    def tail(name: str, count: int) -> list[str]:
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = Path("/var/log/nginx", name).read_text(encoding="utf-8", errors="replace")
         except OSError:
-            continue
-        lines.extend(line for line in text.splitlines() if line.strip())
-    return {"source": "/var/log/nginx", "lines": lines[-limit:]}
+            return []
+        return [line for line in text.splitlines() if line.strip()][-count:] if count > 0 else []
+
+    # Keep room for errors, which a busy access log would otherwise push out.
+    errors = tail("error.log", limit // 4)
+    return {"source": "/var/log/nginx", "lines": errors + tail("access.log", limit - len(errors))}
 
 
 def lookup_ip(addr: str) -> dict:

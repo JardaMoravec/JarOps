@@ -94,6 +94,10 @@ jarops/check.py         kontrola vygenerovaného nginx a firewallu
 jarops/apply.py         zápis nginx na hostu, reload nginx, nahrání firewallu
 jarops/audit.py         zápis měnících příkazů hostitele do auditu na VPS
 jarops/logs.py          stažení dat API z host.logsUrl
+jarops/output.py        čitelný výstup v terminálu
+jarops/errors.py        krátké chybové hlášky API s radou
+jarops/report.py        markdown reporty ze stažených dat
+jarops/version.py       nainstalovaná verze a kontrola aktualizací
 jarops/certbot.py       reload nginx po obnově certifikátu a převod na webroot
 tests/                  testy balíku
 .github/workflows/      testy při pushi
@@ -227,7 +231,7 @@ První instalace na VPS je samostatný jednorázový krok níže. Server si `jar
 
 ## Příkazy
 
-Datové příkazy pouštěj z datového repozitáře. `--data DIR` je volitelné. Když chybí, `jarops` použije `JAROPS_DATA`, jinak aktuální složku s `config/host.yaml`. `jarops --help` a `jarops COMMAND --help` vypíšou stejné parametry.
+Datové příkazy pouštěj z datového repozitáře. `--data DIR` je volitelné. Když chybí, `jarops` použije `JAROPS_DATA`, jinak aktuální složku s `config/host.yaml`. `jarops --help` a `jarops COMMAND --help` vypíšou stejné parametry. `apply`, `geo-update`, `service`, `updates`, `logs pull` a `syncthing` vypisují čitelný souhrn; s `--json` dostaneš surový výsledek.
 
 U každého příkazu je **Mění:**
 - **nic** — jen čte nebo vypisuje
@@ -423,7 +427,7 @@ Stáhne data API do lokální složky. Posílá jen GET s API tokenem. Server ne
 
 - `--data DIR` — datový repozitář s `host.logsUrl`; výchozí `JAROPS_DATA` nebo aktuální složka
 - `--url URL` — přepíše `host.logsUrl`
-- `--out DIR` — výstupní složka, výchozí `.server-state`
+- `--out DIR` — kořenová složka pro datované snímky, výchozí `.server-state`
 - `--only PART` — stáhne jen vybrané části; parametr lze opakovat nebo zadat seznam čárkou. Části: `firewall`, `nginx`, `containers`, `host`, `updates`, `commands`, `apply`
 
 ```bash
@@ -461,7 +465,7 @@ flowchart TB
 3. Volitelně `jarops generate --out .generated`.
 4. Commitni data. `jarops` commituj jen při změně nástroje.
 5. Pushni datový repozitář. Apply na serveru provede jeho GitHub workflow.
-6. Z datového repozitáře spusť `jarops logs pull` a v IDE otevři `.server-state/overview.md`. Pro plnou AI analýzu dej `raw.json`.
+6. Z datového repozitáře spusť `jarops logs pull` a v IDE otevři `.server-state/DATUM/ČAS/md/overview.md`. Pro plnou AI analýzu dej `raw.json`.
 
 ## Workflow nasazení
 
@@ -588,17 +592,25 @@ jarops logs pull
 
 `jarops logs pull --only firewall` stáhne jen pravidla firewallu a incidenty.
 
-Úplné stažení vytvoří:
+Každé stažení vytvoří novou složku podle místního data a času, takže starší snímky zůstanou:
 
-- `raw.json` — kompletní surový dump pro AI analýzu
-- `overview.md` — úvodní stránka pro člověka
-- `incidents.md`
-- `firewall.md`
-- `containers.md`
-- `host.md`
-- `nginx.md`
-- `updates.md`
-- `commands.md`
-- `report.md` — stejný obsah jako `overview.md`
+```text
+.server-state/
+  2027-01-01/
+    21-30-47/
+      raw.json
+      md/
+        overview.md
+        apply.md
+        host.md
+        containers.md
+        nginx.md
+        firewall.md
+        incidents.md
+        updates.md
+        commands.md
+```
 
-Markdown soubory otevři v IDE. `raw.json` použij, když má AI projít nefiltrovaná data z API.
+Otevři `md/overview.md` v náhledu markdownu. Ohodnotí každou oblast a vypíše, co vyžaduje pozornost. Každý report začíná souhrnem. Opakované zásahy firewallu jsou seskupené a jednotlivě je vypsaných jen posledních 50 událostí. `raw.json` obsahuje kompletní data pro AI analýzu.
+
+Barvy: 🟢 v pořádku, 🔵 informace, 🟡 varování, 🔴 problém, ⚪ neaktivní.

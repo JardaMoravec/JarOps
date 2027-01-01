@@ -44,10 +44,9 @@ def resolve_data_dir(explicit: str | None = None) -> Path:
     path = Path(raw).expanduser()
     if not (path / HOST_FILE).is_file():
         raise FileNotFoundError(
-            f"Missing {HOST_FILE} in {path} ({source}). "
-            "jarops needs host data. "
-            "If this folder should become a new data repository, run: jarops init. "
-            "If the data are elsewhere, pass --data DIR or set JAROPS_DATA."
+            f"Missing {HOST_FILE} in {path.resolve()} ({source}).\n"
+            "Run jarops from your data repository, pass --data DIR or set JAROPS_DATA.\n"
+            "To create a new data repository here, run: jarops init"
         )
     return path.resolve()
 

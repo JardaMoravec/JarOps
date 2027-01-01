@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 
 from jarops.check import check_model
 from jarops.firewall import generate_firewall
+from jarops.host import bundled_script_names, resolve_runner_labels, write_host_tree
 from jarops.init import init_data
 from jarops.model import load_host
 from jarops.nginx import generate_nginx
@@ -39,6 +40,23 @@ class InitDemoTest(unittest.TestCase):
             init_data(root)
             with self.assertRaises(RuntimeError):
                 init_data(root)
+
+    def test_host_init_writes_scripts_and_data_dirs(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "jarops-host"
+            result = write_host_tree(root)
+            self.assertTrue((root / "scripts" / "install-sudoers.sh").is_file())
+            self.assertTrue((root / "scripts" / "jarops-apply.sh").is_file())
+            self.assertTrue((root / "data" / "config" / "sites").is_dir())
+            self.assertIn("install-runner.sh", bundled_script_names())
+            self.assertEqual(result["data"], str(root.resolve() / "data"))
+
+    def test_runner_labels_come_from_host_name(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_data(root)
+            self.assertEqual(resolve_runner_labels("", root), "example")
+            self.assertEqual(resolve_runner_labels("nas", root), "nas")
 
 
 if __name__ == "__main__":

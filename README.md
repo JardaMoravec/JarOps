@@ -9,6 +9,7 @@ Czech documentation: [README.cz.md](README.cz.md)
 ## What it does
 
 - Creates a local data repository with `jarops init`, including demo host, firewall and site files.
+- After `pip install` on the server, prepares the working directory with `jarops init --host`.
 - Reads host data from `config/host.yaml`, `config/firewall.yaml` and `config/sites/*.yaml`.
 - Generates nginx vhosts, snippets and nftables rules from `firewall.yaml`.
 - Refreshes geo IP lists used by the firewall.
@@ -83,6 +84,7 @@ jarops/                 Python package
 jarops/cli.py           init, check, generate, apply, api, service, updates, syncthing and logs pull
 jarops/syncthing.py     disable Syncthing STUN keepalives
 jarops/init.py          create a local data repository with demo files
+jarops/host.py          prepare the server working directory
 jarops/model.py         load and validate config/host.yaml, firewall.yaml and sites
 jarops/nginx.py         generate vhosts and snippets
 jarops/firewall.py      generate nftables
@@ -94,18 +96,18 @@ jarops/check.py         validate generated nginx and firewall
 jarops/apply.py         write host nginx, reload nginx, load the firewall
 jarops/audit.py         append mutating host commands to the VPS audit log
 jarops/logs.py          download API data from host.logsUrl
-scripts/                host scripts
-scripts/lib.sh          shared --data and host.yaml helpers
-scripts/install-host-nginx.sh install host nginx and apply config
-scripts/reload-nginx.sh install config and reload host nginx
-scripts/add-nginx-site.sh new domain and certificate
-scripts/nginx-admin-lock.sh lock admin vhosts
-scripts/migrate-certbot-webroot.sh switch renewal to webroot
-scripts/sync-debian-nginx.sh generate nginx from YAML and install it on the host
-scripts/install-runner.sh self-hosted GitHub runner
-scripts/install-sudoers.sh apply permission for the runner
-scripts/jarops-apply.sh sudo apply wrapper
-scripts/install-api.sh  host API service
+jarops/scripts/         host scripts bundled with the package
+jarops/scripts/lib.sh   shared --data and host.yaml helpers
+jarops/scripts/install-host-nginx.sh install host nginx and apply config
+jarops/scripts/reload-nginx.sh install config and reload host nginx
+jarops/scripts/add-nginx-site.sh new domain and certificate
+jarops/scripts/nginx-admin-lock.sh lock admin vhosts
+jarops/scripts/migrate-certbot-webroot.sh switch renewal to webroot
+jarops/scripts/sync-debian-nginx.sh generate nginx from YAML and install it on the host
+jarops/scripts/install-runner.sh self-hosted GitHub runner
+jarops/scripts/install-sudoers.sh apply permission for the runner
+jarops/scripts/jarops-apply.sh sudo apply wrapper
+jarops/scripts/install-api.sh host API service
 tests/                  package tests
 .github/workflows/      tests on push
 pyproject.toml          package metadata and the jarops command
@@ -247,16 +249,24 @@ Each command starts with **Changes:**
 
 ### `jarops init`
 
-**Changes:** local
+**Changes:** local, VPS when `--host` is used
 
-Create demo host data. Run it in a folder that does not yet have `config/host.yaml`. Without that file, `jarops check` stops with an error.
+Without `--host`, create demo host data. Run it in a folder that does not yet have `config/host.yaml`. Without that file, `jarops check` stops with an error.
 
-- `--data DIR` — target repository, default `.`
+With `--host`, prepare the Linux server: `/opt/jarops/scripts`, `/opt/jarops/data`, the runner user and apply permission. With `--url` and `--token` it also installs the GitHub runner.
+
+- `--data DIR` — target data repository, default `.`
 - `--force` — overwrite existing demo files
+- `--host` — prepare the server instead of demo data
+- `--dir DIR` — working directory for `--host`, default `/opt/jarops`
+- `--url URL` — data repository URL for the runner
+- `--token TOKEN` — runner registration token
+- `--labels LABELS` — runner labels; default `host.name` from data when present
 
 ```bash
 jarops init
 jarops check
+sudo jarops init --host --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
 ```
 
 ### `jarops check`
@@ -460,7 +470,7 @@ The data project has its own GitHub Actions. After a push it installs `jarops` a
 flowchart TB
   pushData[Push data]
   runner[Self-hosted runner]
-  install[pip install jarops]
+  install[pip install from requirements.txt]
   check[jarops check]
   apply[jarops apply]
   nginx[Host nginx]
@@ -481,7 +491,7 @@ SSH on the server can stay limited to the home IP, VPN and WireGuard. A normal G
 Install it once as root:
 
 1. In the data repository on GitHub, create a runner registration token.
-2. On the VPS run `install-runner.sh` with the repo URL and that token.
+2. On the VPS run `jarops init --host` with the repo URL and that token.
 3. The script downloads the runner to `/opt/actions-runner`, registers it to the repo and starts it as a service.
 4. After that the token is no longer needed. The runner keeps its own long-lived login.
 
@@ -505,21 +515,29 @@ When the runner is installed, GitHub shows it under the data repository Settings
 
 ## First VPS install
 
-Once over SSH as root:
+Once over SSH. If `pip` is missing:
 
 ```bash
-sudo python3 -m pip install jarops
-sudo bash /opt/jarops/scripts/install-sudoers.sh --user github-runner
-sudo bash /opt/jarops/scripts/install-runner.sh --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
+sudo apt-get update
+sudo apt-get install -y python3-pip git curl
 ```
 
-`/opt/jarops` is a checkout or script install. Data stay in their own directory, for example `/opt/data-repo`.
+Then install the package and run init. Init creates `/opt/jarops` with the scripts and a data directory. With `--url` and `--token` it also installs the GitHub runner.
 
-`pip install jarops` does not install system packages. On the VPS, missing host tools are installed with `apt-get` when needed: `nginx`, `nftables` and `openssl` during apply or nginx reload, and `certbot` during apply when a certificate is missing or when adding a domain. Docker is not installed by `jarops`.
+Take the token from the data repository: Settings → Actions → Runners → New self-hosted runner. The label must match the data workflow, for example `nas`. If `/opt/jarops/data` already has `host.yaml`, you can omit `--labels` and `host.name` is used.
+
+```bash
+sudo python3 -m pip install "jarops @ git+https://github.com/JardaMoravec/JarOps.git@main"
+sudo python3 -m jarops init --host --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
+```
+
+If pip reports `externally-managed-environment`, add `--break-system-packages`. Without a token, `sudo python3 -m jarops init --host` is enough; add the runner later with the same command plus `--url` and `--token`.
+
+Installing `jarops` does not install host packages such as nginx. Apply installs those when they are missing.
 
 ## Scripts
 
-Scripts take `--data DIR` or `JAROPS_DATA`. If both are omitted and the current folder has `config/host.yaml`, they use the current folder. Run them as root on the Linux server. The **Changes:** mark is the same as in Commands.
+After `jarops init --host` the scripts live in `/opt/jarops/scripts`. They take `--data DIR` or `JAROPS_DATA`. If both are omitted, they use the current folder with `config/host.yaml`, otherwise `/opt/jarops/data`. Run them as root on the Linux server. The **Changes:** mark is the same as in Commands.
 
 ### `scripts/add-nginx-site.sh`
 
@@ -616,7 +634,7 @@ Install the host API token and `jarops-api.service`.
 - `--data DIR` — data repository passed to `jarops api serve`; default `JAROPS_DATA` or current folder
 
 ```bash
-sudo bash scripts/install-api.sh --data /opt/data-repo
+sudo bash /opt/jarops/scripts/install-api.sh --data /opt/jarops/data
 ```
 
 ### `scripts/install-runner.sh`
@@ -629,9 +647,10 @@ Install a GitHub Actions self-hosted runner. The runner connects outbound to Git
 - `--token TOKEN` — runner registration token, required
 - `--name NAME` — runner name, default host short name
 - `--labels LABELS` — runner labels, default `jarops`
+- `--user USER` — runner user, default `github-runner`
 
 ```bash
-sudo bash scripts/install-runner.sh --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
+sudo bash scripts/install-runner.sh --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST --user github-runner
 ```
 
 ### `scripts/install-sudoers.sh`
@@ -655,7 +674,7 @@ Sudo wrapper used by the GitHub runner.
 - first argument — data repository path
 
 ```bash
-sudo /usr/local/sbin/jarops-apply /opt/data-repo
+sudo /usr/local/sbin/jarops-apply /opt/jarops/data
 ```
 
 Nginx, the firewall, the runner and `jarops` run on the host. Docker stays for application containers such as WireGuard or the websites themselves.
@@ -686,7 +705,7 @@ Other POST paths, PUT, PATCH and DELETE return 405. Every request needs `Authori
 Install once as root:
 
 ```bash
-sudo bash scripts/install-api.sh --data /path/to/data-repo
+sudo bash /opt/jarops/scripts/install-api.sh --data /opt/jarops/data
 ```
 
 Copy the token to the PC as `.jarops/api.token` in the data repository, or set `JAROPS_API_TOKEN`.

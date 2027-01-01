@@ -22,6 +22,7 @@ from jarops.apply import apply_model
 from jarops.check import check_model
 from jarops.firewall import generate_firewall
 from jarops.geo import refresh_geo
+from jarops.host import init_host
 from jarops.init import init_data
 from jarops.logs import pull_logs
 from jarops.model import HOST_FILE, load_host, resolve_data_dir
@@ -37,9 +38,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarops", description="Host firewall, nginx and log tool")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    init_cmd = sub.add_parser("init", help="Create a local data repository with demo files")
+    init_cmd = sub.add_parser("init", help="Create a local data repository, or prepare the Linux server")
     init_cmd.add_argument("--data", default=".", help="Target data repository, default current folder")
     init_cmd.add_argument("--force", action="store_true", help="Overwrite existing demo files")
+    init_cmd.add_argument("--host", action="store_true", help="Prepare the Linux server working directory")
+    init_cmd.add_argument("--dir", default="/opt/jarops", help="Server working directory for --host, default /opt/jarops")
+    init_cmd.add_argument("--url", default="", help="Data repository URL for the GitHub runner")
+    init_cmd.add_argument("--token", default="", help="GitHub runner registration token")
+    init_cmd.add_argument("--labels", default="", help="Runner labels; default host.name from data when present")
 
     check = sub.add_parser("check", help="Generate and validate nginx and firewall from data")
     _add_data_arg(check)
@@ -111,6 +117,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
+            if args.host:
+                return _init_host(Path(args.dir), args.url, args.token, args.labels)
+            if args.url or args.token or args.labels:
+                raise RuntimeError("--url, --token and --labels belong to jarops init --host")
             return _init(Path(args.data), args.force)
         if args.command == "check":
             return _check(resolve_data_dir(args.data))
@@ -138,6 +148,22 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     return 1
+
+
+def _init_host(host_dir: Path, url: str, token: str, labels: str) -> int:
+    result = init_host(host_dir, url=url, token=token, labels=labels)
+    print(f"initialized host {result['host']}")
+    print(f"scripts: {result['scripts']}")
+    print(f"data: {result['data']}")
+    print(f"runner user: {result['user']}")
+    print("wrote:")
+    for item in result["written"]:
+        print(f"- {item}")
+    if result["runner"]:
+        print(f"runner: installed with labels {result['labels']}")
+    else:
+        print("runner: skipped; rerun with --url and --token to install it")
+    return 0
 
 
 def _init(data_dir: Path, force: bool) -> int:

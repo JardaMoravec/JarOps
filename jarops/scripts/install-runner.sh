@@ -4,6 +4,7 @@
 #   sudo bash scripts/install-runner.sh --url https://github.com/OWNER/REPO --token TOKEN
 #
 # The runner connects outbound to GitHub. Do not open SSH for GitHub cloud IPs.
+# GitHub config.sh must not run as root.
 
 set -euo pipefail
 
@@ -18,6 +19,7 @@ URL=""
 TOKEN=""
 NAME=$(hostname -s)
 LABELS="jarops"
+RUNNER_USER="github-runner"
 VERSION="2.329.0"
 INSTALL_DIR="/opt/actions-runner"
 
@@ -27,16 +29,22 @@ while [ $# -gt 0 ]; do
     --token) TOKEN=${2:-}; shift 2 ;;
     --name) NAME=${2:-}; shift 2 ;;
     --labels) LABELS=${2:-}; shift 2 ;;
+    --user) RUNNER_USER=${2:-}; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
 
 if [ -z "$URL" ] || [ -z "$TOKEN" ]; then
-  echo "Usage: sudo bash $0 --url https://github.com/OWNER/REPO --token TOKEN [--name NAME] [--labels LABELS]" >&2
+  echo "Usage: sudo bash $0 --url https://github.com/OWNER/REPO --token TOKEN [--name NAME] [--labels LABELS] [--user USER]" >&2
   exit 1
 fi
 
-install -d "$INSTALL_DIR"
+if ! id "$RUNNER_USER" >/dev/null 2>&1; then
+  echo "User $RUNNER_USER does not exist. Create it first." >&2
+  exit 1
+fi
+
+install -d -o "$RUNNER_USER" -g "$RUNNER_USER" "$INSTALL_DIR"
 cd "$INSTALL_DIR"
 if [ ! -f ./config.sh ]; then
   curl -fsSL -o actions-runner.tar.gz \
@@ -44,9 +52,10 @@ if [ ! -f ./config.sh ]; then
   tar xzf actions-runner.tar.gz
   rm -f actions-runner.tar.gz
 fi
+chown -R "$RUNNER_USER:$RUNNER_USER" "$INSTALL_DIR"
 
-./config.sh --unattended --url "$URL" --token "$TOKEN" --name "$NAME" --labels "$LABELS" --replace
-./svc.sh install
+sudo -u "$RUNNER_USER" ./config.sh --unattended --url "$URL" --token "$TOKEN" --name "$NAME" --labels "$LABELS" --replace
+./svc.sh install "$RUNNER_USER"
 ./svc.sh start
 
 echo "Runner is running. Do not change SSH firewall rules for GitHub Actions."

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarops"
-version = "0.1.0"
+version = "0.2.0"
 description = "Host firewall, nginx and log tool"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,3 +15,6 @@ jarops = "jarops.cli:run"
 
 [tool.setuptools.packages.find]
 include = ["jarops*"]
+
+[tool.setuptools.package-data]
+jarops = ["scripts/*.sh"]

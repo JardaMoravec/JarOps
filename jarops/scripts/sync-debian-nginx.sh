@@ -9,7 +9,7 @@ source "$SCRIPT_DIR/lib.sh"
 jarops_resolve_data "$@"
 
 if ! python3 -c "import jarops" >/dev/null 2>&1; then
-  echo "jarops is not installed. Run: python3 -m pip install jarops" >&2
+  echo "jarops is not installed. Run: python3 -m pip install \"jarops @ git+https://github.com/JardaMoravec/JarOps.git@main\"" >&2
   exit 1
 fi
 

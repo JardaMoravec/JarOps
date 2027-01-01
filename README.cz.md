@@ -7,6 +7,7 @@ Datový projekt nainstaluje `jarops` jako závislost. Příkazy berou `--data`, 
 ## Co umí
 
 - Vytvoří lokální datový repozitář příkazem `jarops init`, včetně demo hostitele, firewallu a webů.
+- Na serveru po `pip install` připraví pracovní adresář příkazem `jarops init --host`.
 - Načte data hostitele z `config/host.yaml`, `config/firewall.yaml` a `config/sites/*.yaml`.
 - Vygeneruje nginx vhosty, snippety a pravidla nftables z `firewall.yaml`.
 - Obnoví geo seznamy IP používané firewallem.
@@ -81,6 +82,7 @@ jarops/                 Python balík
 jarops/cli.py           příkazy init, check, generate, apply, api, service, updates, syncthing a logs pull
 jarops/syncthing.py     vypnutí Syncthing STUN keepalive
 jarops/init.py          vytvoření lokálního datového repozitáře s demo soubory
+jarops/host.py          příprava pracovního adresáře na serveru
 jarops/model.py         načtení a kontrola host.yaml, firewall.yaml a sites
 jarops/nginx.py         generování vhostů a snippetů
 jarops/firewall.py      generování nftables
@@ -92,18 +94,18 @@ jarops/check.py         kontrola vygenerovaného nginx a firewallu
 jarops/apply.py         zápis nginx na hostu, reload nginx, nahrání firewallu
 jarops/audit.py         zápis měnících příkazů hostitele do auditu na VPS
 jarops/logs.py          stažení dat API z host.logsUrl
-scripts/                hostitelské skripty
-scripts/lib.sh          společné --data a čtení host.yaml
-scripts/install-host-nginx.sh instalace host nginx a apply konfigurace
-scripts/reload-nginx.sh instalace konfigurace a reload host nginx
-scripts/add-nginx-site.sh nová doména a certifikát
-scripts/nginx-admin-lock.sh zámek admin vhostů
-scripts/migrate-certbot-webroot.sh převod renewal na webroot
-scripts/sync-debian-nginx.sh vygenerování nginx z YAML a instalace na host
-scripts/install-runner.sh self-hosted GitHub runner
-scripts/install-sudoers.sh apply právo pro runner
-scripts/jarops-apply.sh apply wrapper pro sudo
-scripts/install-api.sh  služba API hostitele
+jarops/scripts/         hostitelské skripty v balíku
+jarops/scripts/lib.sh   společné --data a čtení host.yaml
+jarops/scripts/install-host-nginx.sh instalace host nginx a apply konfigurace
+jarops/scripts/reload-nginx.sh instalace konfigurace a reload host nginx
+jarops/scripts/add-nginx-site.sh nová doména a certifikát
+jarops/scripts/nginx-admin-lock.sh zámek admin vhostů
+jarops/scripts/migrate-certbot-webroot.sh převod renewal na webroot
+jarops/scripts/sync-debian-nginx.sh vygenerování nginx z YAML a instalace na host
+jarops/scripts/install-runner.sh self-hosted GitHub runner
+jarops/scripts/install-sudoers.sh apply právo pro runner
+jarops/scripts/jarops-apply.sh apply wrapper pro sudo
+jarops/scripts/install-api.sh služba API hostitele
 tests/                  testy balíku
 .github/workflows/      testy při pushi
 pyproject.toml          metadata balíku a příkaz jarops
@@ -246,16 +248,24 @@ U každého příkazu je **Mění:**
 
 ### `jarops init`
 
-**Mění:** lokál
+**Mění:** lokál, na serveru VPS
 
-Vytvoří demo data hostitele. Spouštěj ho ve složce, která ještě nemá `config/host.yaml`. Bez toho `jarops check` skončí chybou.
+Bez `--host` vytvoří demo data hostitele. Spouštěj ho ve složce, která ještě nemá `config/host.yaml`. Bez toho `jarops check` skončí chybou.
 
-- `--data DIR` — cílový repozitář, výchozí `.`
+S `--host` připraví Linux server: `/opt/jarops/scripts`, `/opt/jarops/data`, uživatele runneru a právo na apply. S `--url` a `--token` nainstaluje i GitHub runner.
+
+- `--data DIR` — cílový datový repozitář, výchozí `.`
 - `--force` — přepíše existující demo soubory
+- `--host` — připraví server místo demo dat
+- `--dir DIR` — pracovní adresář pro `--host`, výchozí `/opt/jarops`
+- `--url URL` — URL datového repa pro runner
+- `--token TOKEN` — registrační token runneru
+- `--labels LABELS` — štítky runneru; výchozí `host.name` z dat, když tam jsou
 
 ```bash
 jarops init
 jarops check
+sudo jarops init --host --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
 ```
 
 ### `jarops check`
@@ -459,7 +469,7 @@ Datový projekt má vlastní GitHub Actions. Po pushi nainstaluje `jarops` a spu
 flowchart TB
   pushData[Push dat]
   runner[Self-hosted runner]
-  install[pip install jarops]
+  install[pip install z requirements.txt]
   check[jarops check]
   apply[jarops apply]
   nginx[Host nginx]
@@ -480,7 +490,7 @@ SSH na server může zůstat jen z domácí IP, VPN a WireGuardu. Běžný GitHu
 Instalace je jednou jako root:
 
 1. Na GitHubu u datového repa vygeneruješ registrační token pro runner.
-2. Na VPS spustíš `install-runner.sh` s URL repa a tím tokenem.
+2. Na VPS spustíš `jarops init --host` s URL repa a tím tokenem.
 3. Skript stáhne runner do `/opt/actions-runner`, zaregistruje ho k repu a spustí ho jako službu.
 4. Token potom už nepotřebuješ. Runner má vlastní dlouhodobé přihlášení.
 
@@ -504,21 +514,29 @@ Až runner poběží, v GitHubu u datového repa ho uvidíš v Settings → Acti
 
 ## První instalace na VPS
 
-Jednou přes SSH jako root:
+Jednou přes SSH. Když chybí `pip`:
 
 ```bash
-sudo python3 -m pip install jarops
-sudo bash /opt/jarops/scripts/install-sudoers.sh --user github-runner
-sudo bash /opt/jarops/scripts/install-runner.sh --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
+sudo apt-get update
+sudo apt-get install -y python3-pip git curl
 ```
 
-Cesta `/opt/jarops` je checkout nebo instalace skriptů. Data zůstanou ve svém adresáři, třeba `/opt/data-repo`.
+Pak nainstaluj balík a spusť init. Init vytvoří `/opt/jarops` se skripty a adresářem pro data. S `--url` a `--token` nainstaluje i GitHub runner.
 
-`pip install jarops` systémové balíčky neinstaluje. Na VPS se chybějící nástroje doinstalují přes `apt-get`: `nginx`, `nftables` a `openssl` při apply nebo reloadu nginx a `certbot` při apply, když chybí certifikát, nebo při nové doméně. Docker `jarops` neinstaluje.
+Token vezmi v datovém repu: Settings → Actions → Runners → New self-hosted runner. Štítek musí sedět na workflow dat, třeba `nas`. Když je v `/opt/jarops/data` soubor `host.yaml`, `--labels` můžeš vynechat a použije se `host.name`.
+
+```bash
+sudo python3 -m pip install "jarops @ git+https://github.com/JardaMoravec/JarOps.git@main"
+sudo python3 -m jarops init --host --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
+```
+
+Když pip hlásí `externally-managed-environment`, přidej `--break-system-packages`. Bez tokenu stačí `sudo python3 -m jarops init --host`; runner doplníš později stejným příkazem s `--url` a `--token`.
+
+Instalace `jarops` systémové balíčky jako nginx nedoplní. Ty doinstaluje apply, když chybí.
 
 ## Skripty
 
-Skripty berou `--data DIR` nebo `JAROPS_DATA`. Když obojí chybí a aktuální složka má `config/host.yaml`, použije se aktuální složka. Pouštěj je jako root na Linux serveru. Značka **Mění:** je stejná jako u příkazů.
+Po `jarops init --host` jsou skripty v `/opt/jarops/scripts`. Berou `--data DIR` nebo `JAROPS_DATA`. Když obojí chybí, použije se aktuální složka s `config/host.yaml`, jinak `/opt/jarops/data`. Pouštěj je jako root na Linux serveru. Značka **Mění:** je stejná jako u příkazů.
 
 ### `scripts/add-nginx-site.sh`
 
@@ -615,7 +633,7 @@ Nainstaluje token API a službu `jarops-api.service`.
 - `--data DIR` — datový repozitář předaný do `jarops api serve`; výchozí `JAROPS_DATA` nebo aktuální složka
 
 ```bash
-sudo bash scripts/install-api.sh --data /opt/data-repo
+sudo bash /opt/jarops/scripts/install-api.sh --data /opt/jarops/data
 ```
 
 ### `scripts/install-runner.sh`
@@ -628,9 +646,10 @@ Nainstaluje self-hosted GitHub runner. Runner se k GitHubu připojuje odchozím 
 - `--token TOKEN` — registrační token runneru, povinný
 - `--name NAME` — jméno runneru, výchozí krátké jméno hostitele
 - `--labels LABELS` — štítky runneru, výchozí `jarops`
+- `--user USER` — uživatel runneru, výchozí `github-runner`
 
 ```bash
-sudo bash scripts/install-runner.sh --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST
+sudo bash scripts/install-runner.sh --url https://github.com/OWNER/DATA-REPO --token TOKEN --labels HOST --user github-runner
 ```
 
 ### `scripts/install-sudoers.sh`
@@ -654,7 +673,7 @@ Sudo wrapper pro GitHub runner.
 - první argument — cesta k datovému repozitáři
 
 ```bash
-sudo /usr/local/sbin/jarops-apply /opt/data-repo
+sudo /usr/local/sbin/jarops-apply /opt/jarops/data
 ```
 
 Nginx, firewall, runner a `jarops` běží na hostu. Docker zůstává u aplikačních kontejnerů, třeba WireGuardu nebo samotných webů.
@@ -685,7 +704,7 @@ Ostatní POST cesty, PUT, PATCH a DELETE vrátí 405. Každý požadavek potřeb
 Instalace jednou jako root:
 
 ```bash
-sudo bash scripts/install-api.sh --data /path/to/data-repo
+sudo bash /opt/jarops/scripts/install-api.sh --data /opt/jarops/data
 ```
 
 Token zkopíruj na PC jako `.jarops/api.token` v datovém repozitáři, nebo nastav `JAROPS_API_TOKEN`.

@@ -33,6 +33,9 @@ jarops_resolve_data() {
   if [ -z "$DATA_DIR" ] && [ -f ./config/host.yaml ]; then
     DATA_DIR=$(pwd)
   fi
+  if [ -z "$DATA_DIR" ] && [ -f /opt/jarops/data/config/host.yaml ]; then
+    DATA_DIR=/opt/jarops/data
+  fi
   if [ -z "$DATA_DIR" ]; then
     echo "Missing --data DIR or JAROPS_DATA. Run the script against the data repository." >&2
     exit 1

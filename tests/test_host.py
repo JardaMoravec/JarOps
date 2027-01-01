@@ -37,6 +37,22 @@ class HostTest(unittest.TestCase):
         self.assertEqual([p.name for p in target.iterdir()], ["config"])
         self.assertEqual(host.store_host_data(target, target), target)
 
+    def test_config_lives_directly_in_host_dir(self):
+        with mock.patch.object(host, "ETC_DIR", self.root):
+            self.assertEqual(host.host_data_dir(), Path("/opt/jarops"))
+            (self.root / "home").write_text("/srv/custom\n")
+            self.assertEqual(host.host_data_dir(), Path("/srv/custom"))
+
+    def test_store_removes_only_empty_legacy_data(self):
+        target = self.root / "opt"
+        (target / "data" / "config" / "sites").mkdir(parents=True)
+        host.store_host_data(self.source, target)
+        self.assertEqual([p.name for p in target.iterdir()], ["config"])
+        (target / "data").mkdir()
+        (target / "data" / "keep").write_text("x")
+        host.store_host_data(self.source, target)
+        self.assertTrue((target / "data" / "keep").exists())
+
     def test_store_refuses_git_checkout(self):
         target = self.root / "data"
         (target / ".git").mkdir(parents=True)

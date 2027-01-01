@@ -46,11 +46,22 @@ def write_file(path: Path, text: str, mode: int = 0o644) -> None:
 
 
 def host_data_dir() -> Path:
+    """Return the folder that holds the applied config/, /opt/jarops by default."""
     try:
         stored = (ETC_DIR / "home").read_text(encoding="utf-8").strip()
     except OSError:
         stored = ""
-    return Path(stored or DEFAULT_HOST_DIR) / "data"
+    return Path(stored or DEFAULT_HOST_DIR)
+
+
+def _remove_empty_legacy_data(host_dir: Path) -> None:
+    """Drop the empty data/config/sites tree left by jarops 0.2.0."""
+    legacy = host_dir / "data"
+    for folder in (legacy / "config" / "sites", legacy / "config", legacy):
+        try:
+            folder.rmdir()
+        except OSError:
+            return
 
 
 def render_apply_wrapper(python: str) -> str:
@@ -142,6 +153,7 @@ def store_host_data(source: Path, target: Path) -> Path:
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     shutil.rmtree(old, ignore_errors=True)
+    _remove_empty_legacy_data(target)
     return target
 
 
@@ -259,16 +271,16 @@ def init_host(
 
     url, token, labels = (url or "").strip(), (token or "").strip(), (labels or "").strip()
     host_dir = Path(host_dir or DEFAULT_HOST_DIR).resolve()
-    data_dir = host_dir / "data"
     if url or token or labels:
         if not url or not token:
             raise RuntimeError("Runner install needs --url and --token together.")
-        labels = resolve_runner_labels(labels, data_dir)
+        labels = resolve_runner_labels(labels, host_dir)
         if not labels:
             raise RuntimeError("Runner install needs --labels, for example --labels nas.")
 
     try:
-        data_dir.mkdir(parents=True, exist_ok=True)
+        (host_dir / "config").mkdir(parents=True, exist_ok=True)
+        _remove_empty_legacy_data(host_dir)
         _ensure_state_dirs()
         write_file(ETC_DIR / "home", f"{host_dir}\n", 0o600)
         if subprocess.run(["id", RUNNER_USER], capture_output=True, check=False).returncode != 0:
@@ -283,7 +295,7 @@ def init_host(
     log_event("init --host", ok=True, target=str(host_dir))
     return {
         "host": str(host_dir),
-        "data": str(data_dir),
+        "config": str(host_dir / "config"),
         "user": RUNNER_USER,
         "runner": bool(url and token),
         "labels": labels,

@@ -253,7 +253,7 @@ jarops version
 
 Without `--host`, create demo host data. Run it in a folder that does not yet have `config/host.yaml`. Without that file, `jarops check` stops with an error.
 
-With `--host`, prepare the Linux server: `/opt/jarops/data`, the runner user and apply permission. With `--url` and `--token` it also installs the GitHub runner.
+With `--host`, prepare the Linux server: `/opt/jarops/config`, the runner user and apply permission. With `--url` and `--token` it also installs the GitHub runner.
 
 - `--data DIR` — target data repository, default `.`
 - `--force` — overwrite existing demo files
@@ -300,7 +300,7 @@ jarops generate --out .generated
 
 Apply generated config on the Linux server as root. Checks the data, installs host `nginx`, `nftables`, `openssl` and `certbot` if needed, backs up `/etc/nginx`, writes host nginx, reloads nginx, refreshes geo lists and loads nftables. If a site certificate is missing, apply first serves HTTP ACME challenges, requests the certificate and then writes the HTTPS vhost. Existing certificates stay unchanged. On error it restores nginx. Fails on Windows.
 
-After nginx and the firewall are live, apply stores a copy of `config/` in `/opt/jarops/data`, installs the Certbot hook that reloads nginx after renewal, switches nginx-plugin renewals of managed certificates to webroot (backups in `/var/lib/jarops/certbot-backup`) and starts or restarts the host API. If one of these steps fails, apply reports an error and keeps the new nginx and firewall.
+After nginx and the firewall are live, apply stores a copy of the config in `/opt/jarops/config`, installs the Certbot hook that reloads nginx after renewal, switches nginx-plugin renewals of managed certificates to webroot (backups in `/var/lib/jarops/certbot-backup`) and starts or restarts the host API. If one of these steps fails, apply reports an error and keeps the new nginx and firewall.
 
 - `--data DIR` — data repository; default `JAROPS_DATA` or current folder
 
@@ -524,9 +524,9 @@ sudo apt-get update
 sudo apt-get install -y python3-pip git
 ```
 
-Then install the package and run init. Init creates `/opt/jarops/data` and the apply permission. With `--url` and `--token` it also installs the GitHub runner.
+Then install the package and run init. Init creates `/opt/jarops/config` and the apply permission. With `--url` and `--token` it also installs the GitHub runner.
 
-Take the token from the data repository: Settings → Actions → Runners → New self-hosted runner. The label must match the data workflow, for example `nas`. If `/opt/jarops/data` already has `host.yaml`, you can omit `--labels` and `host.name` is used.
+Take the token from the data repository: Settings → Actions → Runners → New self-hosted runner. The label must match the data workflow, for example `nas`. If `/opt/jarops/config` already has `host.yaml`, you can omit `--labels` and `host.name` is used.
 
 ```bash
 sudo python3 -m pip install "jarops @ git+https://github.com/JardaMoravec/JarOps.git@main"

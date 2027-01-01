@@ -187,7 +187,7 @@ def _version() -> int:
 def _init_host(host_dir: Path, url: str, token: str, labels: str) -> int:
     result = init_host(host_dir, url=url, token=token, labels=labels)
     print(f"initialized host {result['host']}")
-    print(f"data: {result['data']} (filled by apply)")
+    print(f"config: {result['config']} (filled by apply)")
     print(f"runner user: {result['user']}")
     if result["runner"]:
         print(f"runner: installed with labels {result['labels']}")

@@ -252,7 +252,7 @@ jarops version
 
 Bez `--host` vytvoří demo data hostitele. Spouštěj ho ve složce, která ještě nemá `config/host.yaml`. Bez toho `jarops check` skončí chybou.
 
-S `--host` připraví Linux server: `/opt/jarops/data`, uživatele runneru a právo na apply. S `--url` a `--token` nainstaluje i GitHub runner.
+S `--host` připraví Linux server: `/opt/jarops/config`, uživatele runneru a právo na apply. S `--url` a `--token` nainstaluje i GitHub runner.
 
 - `--data DIR` — cílový datový repozitář, výchozí `.`
 - `--force` — přepíše existující demo soubory
@@ -299,7 +299,7 @@ jarops generate --out .generated
 
 Aplikuje vygenerovanou konfiguraci na Linux server jako root. Zkontroluje data, případně doinstaluje `nginx`, `nftables`, `openssl` a `certbot`, zazálohuje `/etc/nginx`, zapíše nginx, reloadne službu, obnoví geo seznamy a nahraje nftables. Když certifikát webu chybí, apply nejdřív pustí HTTP ACME výzvu, certifikát vyžádá a teprve potom zapíše HTTPS vhost. Existující certifikáty nemění. Při chybě vrátí nginx. Na Windows skončí chybou.
 
-Když nginx a firewall běží, apply uloží kopii `config/` do `/opt/jarops/data`, nastaví Certbotu reload nginx po obnově, převede obnovu spravovaných certifikátů z nginx pluginu na webroot (zálohy v `/var/lib/jarops/certbot-backup`) a spustí nebo restartuje API hostitele. Když některý z těchto kroků selže, apply ohlásí chybu a nový nginx i firewall zůstanou.
+Když nginx a firewall běží, apply uloží kopii konfigurace do `/opt/jarops/config`, nastaví Certbotu reload nginx po obnově, převede obnovu spravovaných certifikátů z nginx pluginu na webroot (zálohy v `/var/lib/jarops/certbot-backup`) a spustí nebo restartuje API hostitele. Když některý z těchto kroků selže, apply ohlásí chybu a nový nginx i firewall zůstanou.
 
 - `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
 
@@ -523,9 +523,9 @@ sudo apt-get update
 sudo apt-get install -y python3-pip git
 ```
 
-Pak nainstaluj balík a spusť init. Init vytvoří `/opt/jarops/data` a právo na apply. S `--url` a `--token` nainstaluje i GitHub runner.
+Pak nainstaluj balík a spusť init. Init vytvoří `/opt/jarops/config` a právo na apply. S `--url` a `--token` nainstaluje i GitHub runner.
 
-Token vezmi v datovém repu: Settings → Actions → Runners → New self-hosted runner. Štítek musí sedět na workflow dat, třeba `nas`. Když je v `/opt/jarops/data` soubor `host.yaml`, `--labels` můžeš vynechat a použije se `host.name`.
+Token vezmi v datovém repu: Settings → Actions → Runners → New self-hosted runner. Štítek musí sedět na workflow dat, třeba `nas`. Když je v `/opt/jarops/config` soubor `host.yaml`, `--labels` můžeš vynechat a použije se `host.name`.
 
 ```bash
 sudo python3 -m pip install "jarops @ git+https://github.com/JardaMoravec/JarOps.git@main"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 from jarops.yaml_lite import load_yaml_file
 
@@ -16,9 +17,6 @@ REQUIRED_HOST = (
     "serverIp",
     "homeIp",
     "vpn",
-    "dockerNets",
-    "dockerWg",
-    "wgPort",
     "logsUrl",
 )
 
@@ -47,7 +45,9 @@ def resolve_data_dir(explicit: str | None = None) -> Path:
     if not (path / HOST_FILE).is_file():
         raise FileNotFoundError(
             f"Missing {HOST_FILE} in {path} ({source}). "
-            "Run from the data repository, pass --data DIR, or set JAROPS_DATA."
+            "jarops needs host data. "
+            "If this folder should become a new data repository, run: jarops init. "
+            "If the data are elsewhere, pass --data DIR or set JAROPS_DATA."
         )
     return path.resolve()
 
@@ -112,11 +112,45 @@ def load_host(data_dir: Path) -> dict:
         names.append(site["file"])
     if len(names) != len(set(names)):
         raise ValueError("site file names must be unique")
+    api_site = api_site_from_logs_url(host, sites)
+    if api_site:
+        sites.append(api_site)
     return {
         "host": host,
         "firewall": firewall,
         "sites": sites,
         "data_dir": data_dir,
+    }
+
+
+def logs_hostname(logs_url: str) -> str:
+    host = urlparse(str(logs_url or "")).hostname or ""
+    return host.strip().lower()
+
+
+def site_names(site: dict) -> list[str]:
+    names = site.get("names") or [site.get("domain") or site.get("file")]
+    return [str(name).strip().lower() for name in names if name]
+
+
+def api_site_from_logs_url(host: dict, sites: list[dict]) -> dict | None:
+    hostname = logs_hostname(str(host.get("logsUrl") or ""))
+    if not hostname or hostname.replace(".", "").isdigit():
+        return None
+    for site in sites:
+        if hostname in site_names(site) or str(site.get("file") or "").lower() == hostname:
+            return None
+    return {
+        "file": hostname,
+        "type": "proxy",
+        "names": [hostname],
+        "cert": hostname,
+        "upstream": "http://127.0.0.1:9088",
+        "admin": True,
+        "http11": True,
+        "forwarded": False,
+        "listenIpv6": True,
+        "api": True,
     }
 
 

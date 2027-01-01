@@ -19,7 +19,7 @@ DEMO_FILES = {
 .server-state/
 .generated/
 """,
-    "requirements.txt": "jarops @ git+https://github.com/OWNER/JarOps.git@main\n",
+    "requirements.txt": "jarops @ git+https://github.com/JardaMoravec/JarOps.git@main\n",
     "README.md": """# Host data
 
 This repository keeps one server as YAML. `jarops` generates nginx and nftables from these files.

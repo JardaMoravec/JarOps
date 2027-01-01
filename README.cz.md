@@ -20,6 +20,8 @@ Datový projekt nainstaluje `jarops` jako závislost. Příkazy berou `--data`, 
 - Stáhne data z toho API na PC ke kontrole v IDE.
 - Na VPS loguje měnící příkazy hostitele a ten audit stáhne přes `logs pull`.
 - Přidá doménu a certifikát Let's Encrypt.
+- Při apply vytvoří vhost a certifikát pro `host.logsUrl`, pokud ten web v datech chybí.
+- Existující certifikáty Let's Encrypt při apply nemění. Nový certifikát vyžádá jen tehdy, když soubory chybí.
 - Zamkne admin weby na povolené IP.
 - Převede obnovu Certbotu na webroot.
 - Nainstaluje self-hosted GitHub runner a právo pro apply.
@@ -27,12 +29,9 @@ Datový projekt nainstaluje `jarops` jako závislost. Příkazy berou `--data`, 
 
 `jarops` neukládá IP serveru, domény, certifikáty ani surové logy. Ty zůstávají v datovém repozitáři nebo na serveru.
 
-```bash
-python -m pip install .
-jarops check --data /path/to/data-repo
-# nebo z datového repozitáře:
-jarops check
-```
+`jarops` je knihovna z GitHubu. Příkaz `jarops check` hledá data v souboru `config/host.yaml`. Když ten soubor v aktuální složce není, skončí chybou.
+
+Když složka ještě data nemá, nejdřív spusť `jarops init`. Až potom `jarops check`.
 
 ## Architektura
 
@@ -178,21 +177,38 @@ names: [example.com]
 upstream: http://127.0.0.1:8080
 ```
 
-Povinné jsou adresy hostitele, `logsUrl` a aspoň jeden soubor webu. `dockerNets` a `dockerWg` v datech zůstávají, protože aplikační kontejnery ty sítě dál používají. `firewall.yaml` drží paketovou politiku: veřejné porty, SSH, další povolené služby, forward, output, poštovní porty a geo drop. Jména adres jako `homeIp` se berou z `host.yaml`.
+Povinné jsou `name`, `serverIp`, `homeIp`, `vpn`, `logsUrl` a aspoň jeden soubor webu. `dockerNets`, `dockerWg` a `wgPort` jsou volitelné. Nech je, když firewall filtruje Docker nebo WireGuard sítě. `firewall.yaml` drží paketovou politiku: veřejné porty, SSH, další povolené služby, forward, output, poštovní porty a geo drop. Forward s `policy drop` nechá zveřejněné aplikační porty Dockeru zavřené; nginx se k těm aplikacím dostane na localhostu. `forward.allow` otevře jen zveřejněné porty, které nejsou HTTP, třeba poštu nebo Syncthing. `forward.policy: accept` a `output.policy: accept` nechají ty řetězy otevřené. Jména adres jako `homeIp` se berou z `host.yaml`.
 
 ## Lokální instalace
 
-Na PC je potřeba Python 3.11 nebo novější. `apply` na Windows neběží. `init`, `check`, `generate` a `logs pull` ano.
+Na PC stačí Python 3.11 nebo novější a Git. `apply` na Windows neběží.
 
-1. Vytvoř datový repozitář, nebo otevři existující. Při vývoji nástroje měj `jarops` vedle něj.
+`jarops` se instaluje jednou. Data hostitele jsou zvlášť, ve složce s `config/host.yaml`.
 
-Z checkoutu `jarops`:
+Nejdřív nainstaluj knihovnu:
 
 ```bash
-python -m pip install .
-mkdir ../data-repo
-jarops init --data ../data-repo
+python -m pip install "jarops @ git+https://github.com/JardaMoravec/JarOps.git@main"
 ```
+
+Pak se podívej do složky, ve které chceš pracovat.
+
+**Složka už má `config/host.yaml`.** To je hotový datový repozitář, třeba `scheuermann-server-setup`.
+
+```bash
+cd /path/to/data-repo
+jarops check
+```
+
+**Složka soubor `config/host.yaml` nemá.** Sem patří nová nebo skoro prázdná složka, třeba jen s `requirements.txt`. `jarops check` tady skončí hláškou `Missing config/host.yaml`. Nejdřív vytvoř demo data:
+
+```bash
+cd /path/to/data-repo
+jarops init
+jarops check
+```
+
+`jarops init` bez `--data` zapíše soubory do aktuální složky. Existující `requirements.txt` nechá být, pokud nepřidáš `--force`.
 
 `init` zapíše tuto strukturu:
 
@@ -212,54 +228,9 @@ data-repo/
       logs.example.com.yaml
 ```
 
-Demo soubory používají dokumentační adresy `203.0.113.10` a `203.0.113.20`, doménu `example.com`, veřejný web, admin web, logs web a výchozí přesměrování. Před apply je nahraď skutečným hostitelem. `init` skončí, pokud už existuje `config/host.yaml`, pokud nepřidáš `--force`.
+Demo soubory používají dokumentační adresy `203.0.113.10` a `203.0.113.20` a doménu `example.com`. Před apply je nahraď skutečným hostitelem.
 
-Když datový repozitář už existuje:
-
-```text
-projekty/
-  jarops/
-  data-repo/
-    config/host.yaml
-    config/firewall.yaml
-    config/sites/
-    requirements.txt
-```
-
-2. Nainstaluj `jarops` na PC, pokud ještě není.
-
-Z datového repozitáře, až bude `JarOps` na GitHubu:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-V `requirements.txt` má být:
-
-```text
-jarops @ git+https://github.com/OWNER/JarOps.git@main
-```
-
-Při vývoji `jarops` z vedlejší složky:
-
-```bash
-python -m pip install -e ../jarops
-```
-
-Z checkoutu `jarops`:
-
-```bash
-python -m pip install .
-```
-
-3. Ověř příkaz a spusť ho nad daty:
-
-```bash
-jarops --help
-jarops check
-```
-
-Příkazy pouštěj z datového repozitáře. `--data` je volitelné: když chybí, použije se `JAROPS_DATA`, jinak aktuální složka. Z jiné složky předej `--data /path/to/data-repo`.
+Checkout `jarops` a `pip install -e .` patří jen k vývoji samotného nástroje. K běžné instalaci nejsou potřeba.
 
 První instalace na VPS je samostatný jednorázový krok níže. Server si `jarops` později nainstaluje sám z `requirements.txt` datového repa.
 
@@ -277,20 +248,21 @@ U každého příkazu je **Mění:**
 
 **Mění:** lokál
 
-Vytvoří lokální datový repozitář s demo soubory.
+Vytvoří demo data hostitele. Spouštěj ho ve složce, která ještě nemá `config/host.yaml`. Bez toho `jarops check` skončí chybou.
 
 - `--data DIR` — cílový repozitář, výchozí `.`
 - `--force` — přepíše existující demo soubory
 
 ```bash
-jarops init --data ../data-repo
+jarops init
+jarops check
 ```
 
 ### `jarops check`
 
 **Mění:** nic
 
-Vygeneruje nginx a firewall z YAML a výsledek ověří. Nic nezapisuje.
+Vygeneruje nginx a firewall z YAML a výsledek ověří. Nic nezapisuje. Potřebuje `config/host.yaml`. Když soubor chybí, nejdřív spusť `jarops init`.
 
 - `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
 
@@ -315,7 +287,7 @@ jarops generate --out .generated
 
 **Mění:** VPS
 
-Aplikuje vygenerovanou konfiguraci na Linux server jako root. Zkontroluje data, případně doinstaluje `nginx` a `nftables`, zazálohuje `/etc/nginx`, zapíše nginx, reloadne službu, obnoví geo seznamy a nahraje nftables. Při chybě vrátí nginx. Na Windows skončí chybou.
+Aplikuje vygenerovanou konfiguraci na Linux server jako root. Zkontroluje data, případně doinstaluje `nginx`, `nftables`, `openssl` a `certbot`, zazálohuje `/etc/nginx`, zapíše nginx, reloadne službu, obnoví geo seznamy a nahraje nftables. Když certifikát webu chybí, apply nejdřív pustí HTTP ACME výzvu, certifikát vyžádá a teprve potom zapíše HTTPS vhost. Existující certifikáty nemění. Při chybě vrátí nginx. Na Windows skončí chybou.
 
 - `--data DIR` — datový repozitář; výchozí `JAROPS_DATA` nebo aktuální složka
 
@@ -542,7 +514,7 @@ sudo bash /opt/jarops/scripts/install-runner.sh --url https://github.com/OWNER/D
 
 Cesta `/opt/jarops` je checkout nebo instalace skriptů. Data zůstanou ve svém adresáři, třeba `/opt/data-repo`.
 
-`pip install jarops` systémové balíčky neinstaluje. Na VPS se chybějící nástroje doinstalují přes `apt-get`: `nginx` a `nftables` při apply nebo reloadu nginx, `certbot` při nové doméně a `openssl` při převodu Certbotu na webroot. Docker `jarops` neinstaluje.
+`pip install jarops` systémové balíčky neinstaluje. Na VPS se chybějící nástroje doinstalují přes `apt-get`: `nginx`, `nftables` a `openssl` při apply nebo reloadu nginx a `certbot` při apply, když chybí certifikát, nebo při nové doméně. Docker `jarops` neinstaluje.
 
 ## Skripty
 

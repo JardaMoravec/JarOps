@@ -22,6 +22,8 @@ Czech documentation: [README.cz.md](README.cz.md)
 - Downloads that API data to the PC for review in the IDE.
 - Logs mutating host commands on the VPS and downloads that audit log with `logs pull`.
 - Adds a domain and Let's Encrypt certificate.
+- Creates the `host.logsUrl` API vhost and certificate during apply when that site is missing.
+- Leaves existing Let's Encrypt certificates unchanged during apply. A new certificate is requested only when the files are missing.
 - Locks admin sites to allowed IPs.
 - Switches Certbot renewal to webroot.
 - Installs a self-hosted GitHub runner and apply permission.
@@ -29,12 +31,9 @@ Czech documentation: [README.cz.md](README.cz.md)
 
 `jarops` does not store server IPs, domains, certificates or raw logs. Those stay in the data repository or on the server.
 
-```bash
-python -m pip install .
-jarops check --data /path/to/data-repo
-# or, from the data repository:
-jarops check
-```
+`jarops` is a library from GitHub. `jarops check` looks for host data in `config/host.yaml`. If that file is missing in the current folder, the command stops with an error.
+
+If the folder does not have data yet, run `jarops init` first. Only then run `jarops check`.
 
 ## Architecture
 
@@ -179,21 +178,38 @@ names: [example.com]
 upstream: http://127.0.0.1:8080
 ```
 
-Required fields are the host addresses, `logsUrl` and at least one site file. `dockerNets` and `dockerWg` stay in the data because application containers still use those networks. `firewall.yaml` holds the packet policy: public ports, SSH, allowed extras, forward, output, mail ports and geo drop. Address names such as `homeIp` resolve from `host.yaml`.
+Required fields are `name`, `serverIp`, `homeIp`, `vpn`, `logsUrl` and at least one site file. `dockerNets`, `dockerWg` and `wgPort` are optional. Keep them when the firewall filters Docker or WireGuard networks. `firewall.yaml` holds the packet policy: public ports, SSH, allowed extras, forward, output, mail ports and geo drop. A drop forward chain keeps Docker published app ports closed; nginx then reaches those apps on localhost. `forward.allow` opens only the published ports that are not HTTP, such as mail or Syncthing. `forward.policy: accept` and `output.policy: accept` leave those chains open. Address names such as `homeIp` resolve from `host.yaml`.
 
 ## Local install
 
-The PC needs Python 3.11 or newer. `apply` does not run on Windows. `init`, `check`, `generate` and `logs pull` do.
+The PC needs Python 3.11 or newer and Git. `apply` does not run on Windows.
 
-1. Create a data repository, or open an existing one. Keep `jarops` next to it if you are developing the tool.
+Install `jarops` once. Host data live separately, in a folder with `config/host.yaml`.
 
-From a `jarops` checkout:
+Install the library first:
 
 ```bash
-python -m pip install .
-mkdir ../data-repo
-jarops init --data ../data-repo
+python -m pip install "jarops @ git+https://github.com/JardaMoravec/JarOps.git@main"
 ```
+
+Then look at the folder you want to work in.
+
+**The folder already has `config/host.yaml`.** That is a finished data repository, for example `scheuermann-server-setup`.
+
+```bash
+cd /path/to/data-repo
+jarops check
+```
+
+**The folder does not have `config/host.yaml`.** This includes a new or nearly empty folder, even one that already has `requirements.txt`. `jarops check` then stops with `Missing config/host.yaml`. Create the demo data first:
+
+```bash
+cd /path/to/data-repo
+jarops init
+jarops check
+```
+
+`jarops init` without `--data` writes into the current folder. An existing `requirements.txt` is left unchanged unless you pass `--force`.
 
 `init` writes this structure:
 
@@ -213,54 +229,9 @@ data-repo/
       logs.example.com.yaml
 ```
 
-The demo files use documentation addresses `203.0.113.10` and `203.0.113.20`, domain `example.com`, a public site, an admin site, a logs site and a default redirect. Replace them with the real host before apply. `init` stops if `config/host.yaml` already exists, unless you pass `--force`.
+The demo files use documentation addresses `203.0.113.10` and `203.0.113.20` and domain `example.com`. Replace them with the real host before apply.
 
-If the data repository already exists:
-
-```text
-projekty/
-  jarops/
-  data-repo/
-    config/host.yaml
-    config/firewall.yaml
-    config/sites/
-    requirements.txt
-```
-
-2. Install `jarops` on the PC if you have not already.
-
-From the data repository, after `JarOps` is on GitHub:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-`requirements.txt` should contain:
-
-```text
-jarops @ git+https://github.com/OWNER/JarOps.git@main
-```
-
-While developing `jarops` from the sibling folder:
-
-```bash
-python -m pip install -e ../jarops
-```
-
-From a `jarops` checkout:
-
-```bash
-python -m pip install .
-```
-
-3. Check that the command works, then run it against the data:
-
-```bash
-jarops --help
-jarops check
-```
-
-Run these commands from the data repository. `--data` is optional: omitted, it uses `JAROPS_DATA`, then the current folder. Pass `--data /path/to/data-repo` from another folder.
+A `jarops` checkout and `pip install -e .` are only for developing the tool itself. They are not needed for a normal install.
 
 The first VPS install is a separate one-time step below. The server later installs `jarops` itself from the data repo `requirements.txt`.
 
@@ -278,20 +249,21 @@ Each command starts with **Changes:**
 
 **Changes:** local
 
-Create a local data repository with demo files.
+Create demo host data. Run it in a folder that does not yet have `config/host.yaml`. Without that file, `jarops check` stops with an error.
 
 - `--data DIR` — target repository, default `.`
 - `--force` — overwrite existing demo files
 
 ```bash
-jarops init --data ../data-repo
+jarops init
+jarops check
 ```
 
 ### `jarops check`
 
 **Changes:** nothing
 
-Generate nginx and firewall from YAML and verify the result. Writes nothing.
+Generate nginx and firewall from YAML and verify the result. Writes nothing. Needs `config/host.yaml`. If that file is missing, run `jarops init` first.
 
 - `--data DIR` — data repository; default `JAROPS_DATA` or current folder
 
@@ -316,7 +288,7 @@ jarops generate --out .generated
 
 **Changes:** VPS
 
-Apply generated config on the Linux server as root. Checks the data, installs host `nginx` and `nftables` if needed, backs up `/etc/nginx`, writes host nginx, reloads nginx, refreshes geo lists and loads nftables. On error it restores nginx. Fails on Windows.
+Apply generated config on the Linux server as root. Checks the data, installs host `nginx`, `nftables`, `openssl` and `certbot` if needed, backs up `/etc/nginx`, writes host nginx, reloads nginx, refreshes geo lists and loads nftables. If a site certificate is missing, apply first serves HTTP ACME challenges, requests the certificate and then writes the HTTPS vhost. Existing certificates stay unchanged. On error it restores nginx. Fails on Windows.
 
 - `--data DIR` — data repository; default `JAROPS_DATA` or current folder
 
@@ -543,7 +515,7 @@ sudo bash /opt/jarops/scripts/install-runner.sh --url https://github.com/OWNER/D
 
 `/opt/jarops` is a checkout or script install. Data stay in their own directory, for example `/opt/data-repo`.
 
-`pip install jarops` does not install system packages. On the VPS, missing host tools are installed with `apt-get` when needed: `nginx` and `nftables` during apply or nginx reload, `certbot` when adding a domain, and `openssl` when switching Certbot to webroot. Docker is not installed by `jarops`.
+`pip install jarops` does not install system packages. On the VPS, missing host tools are installed with `apt-get` when needed: `nginx`, `nftables` and `openssl` during apply or nginx reload, and `certbot` during apply when a certificate is missing or when adding a domain. Docker is not installed by `jarops`.
 
 ## Scripts
 
